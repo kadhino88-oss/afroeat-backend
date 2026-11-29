@@ -147,11 +147,24 @@ const newOrder = async () => {
 };
 
 /** Crée le paiement côté API, puis le confirme côté Stripe avec un jeton de test (comme le ferait la feuille de paiement). */
+/** Le paiement créé par l'API doit être visible avec NOTRE clé : sinon les deux clés viennent de comptes Stripe différents. */
+const assertSameAccount = async (paymentIntentId) => {
+  const seen = await stripe('GET', `/payment_intents/${paymentIntentId}`);
+  if (seen.json?.error?.code === 'resource_missing') {
+    throw new Error(
+      "le paiement créé par l'API de test est introuvable avec la clé de GitHub : cette clé n'appartient pas au même compte Stripe " +
+        "(ou pas au même mode) que STRIPE_SECRET_KEY du projet Vercel « afroeat-api-test ». Utilise la MÊME clé sk_test_ aux deux endroits."
+    );
+  }
+  expect(seen.status === 200, `lecture du paiement Stripe : ${seen.status} (${seen.json?.error?.code || ''})`);
+};
+
 const payWith = async (orderId, paymentMethod) => {
   const created = await call('POST', '/payments/create-payment-intent', { token: state.client.token, body: { orderId } });
   expectStatus(created, 200, 'création du paiement : ');
   const paymentIntentId = created.json?.paymentIntentId;
   expect(/^pi_/.test(paymentIntentId || '') && created.json?.clientSecret, 'paiement non créé');
+  await assertSameAccount(paymentIntentId);
   const confirmed = await stripe('POST', `/payment_intents/${paymentIntentId}/confirm`, {
     payment_method: paymentMethod,
     return_url: 'https://example.com/retour',
@@ -235,7 +248,7 @@ const main = async () => {
   await step('carte refusée (fonds insuffisants) : commande reste non payée', async () => {
     const { orderId } = await newOrder();
     const { paymentIntentId, stripeResponse } = await payWith(orderId, 'pm_card_chargeDeclinedInsufficientFunds');
-    expect(stripeResponse.status === 402 || stripeResponse.json?.error, `Stripe aurait dû refuser (${stripeResponse.status})`);
+    expect(stripeResponse.json?.error?.code === 'card_declined', `Stripe aurait dû refuser la carte (card_declined) : ${stripeResponse.json?.error?.code || stripeResponse.json?.status}`);
     const confirm = await call('POST', '/payments/confirm', { token: state.client.token, body: { orderId, paymentIntentId } });
     expect(confirm.status === 402 || confirm.status === 409, `confirmation : ${confirm.status} au lieu d'un refus`);
     const order = await readOrder(orderId);
@@ -301,12 +314,14 @@ const main = async () => {
     const created = await call('POST', '/payments/create-payment-intent', { token: state.client.token, body: { orderId } });
     expectStatus(created, 200, 'création du paiement : ');
     const paymentIntentId = created.json.paymentIntentId;
+    await assertSameAccount(paymentIntentId);
     const cancel = await call('PUT', `/orders/${orderId}/status`, { token: state.client.token, body: { status: 'Annulée' } });
     expectStatus(cancel, 200, 'annulation : ');
     const paid = await stripe('POST', `/payment_intents/${paymentIntentId}/confirm`, { payment_method: 'pm_card_visa', return_url: 'https://example.com/retour' });
     if (paid.json?.status !== 'succeeded') {
       // Le serveur a pu annuler le paiement en même temps que la commande : c'est aussi une réponse correcte.
-      expect(['canceled', 'requires_payment_method'].includes(paid.json?.status) || paid.json?.error, `Stripe : ${paid.json?.status}`);
+      const code = paid.json?.error?.code;
+      expect(code === 'payment_intent_unexpected_state' || paid.json?.status === 'canceled', `Stripe : ${code || paid.json?.status}`);
       return 'paiement refusé ou annulé avec la commande (aucun débit)';
     }
     await call('POST', '/payments/confirm', { token: state.client.token, body: { orderId, paymentIntentId } });
@@ -324,7 +339,7 @@ const main = async () => {
   await step('litige : la commande est signalée (si le webhook de test est branché)', async () => {
     const { orderId } = await newOrder();
     const { paymentIntentId, stripeResponse } = await payWith(orderId, 'pm_card_createDispute');
-    expect(stripeResponse.json?.status === 'succeeded', `Stripe : ${stripeResponse.json?.status}`);
+    expect(stripeResponse.json?.status === 'succeeded', `Stripe : ${stripeResponse.json?.status || stripeResponse.json?.error?.code}`);
     await call('POST', '/payments/confirm', { token: state.client.token, body: { orderId, paymentIntentId } });
     const flagged = await eventually(async () => {
       const current = await readOrder(orderId);

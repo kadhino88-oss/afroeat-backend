@@ -59,3 +59,11 @@ test('le bouton lit les secrets du dépôt (sans environnement) et refuse une cl
   assert.match(src, /livemode === true/);
   assert.doesNotMatch(src, /console\.(log|error)\([^)]*STRIPE_KEY/);
 });
+
+test('les étapes de refus et d’annulation exigent la bonne erreur Stripe (pas n’importe laquelle)', () => {
+  const src = fs.readFileSync(script, 'utf8');
+  assert.match(src, /error\?\.code === 'card_declined'/);
+  assert.match(src, /payment_intent_unexpected_state/);
+  assert.match(src, /resource_missing/);
+  assert.doesNotMatch(src, /\|\| paid\.json\?\.error,/);
+});
