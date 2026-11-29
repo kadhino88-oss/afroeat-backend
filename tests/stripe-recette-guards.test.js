@@ -47,9 +47,10 @@ test('le mot de passe de test est exigé', () => {
   assert.match(result.stderr, /TEST_OWNER_PASSWORD/);
 });
 
-test('le bouton lit les secrets dans un environnement GitHub et refuse une clé réelle', () => {
+test('le bouton lit les secrets du dépôt (sans environnement) et refuse une clé réelle', () => {
   const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'stripe-recette-test.yml'), 'utf8');
-  assert.match(wf, /environment: \$\{\{ inputs\.environment \}\}/);
+  assert.doesNotMatch(wf, /^\s+environment:/m);
+  assert.doesNotMatch(wf, /inputs\.environment/);
   assert.match(wf, /sk_live_\*\|rk_live_\*\)/);
   assert.match(wf, /TEST_MONGO_URI" = "\$PLACES_MONGO_URI"/);
   assert.match(wf, /permissions:\n\s+contents: read/);
