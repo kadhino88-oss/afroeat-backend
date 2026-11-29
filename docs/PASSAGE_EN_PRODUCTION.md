@@ -17,6 +17,11 @@ après les contrôles ci-dessous.
 - Horaires d'ouverture hebdomadaires appliqués au devis et à la commande.
 - Changement de mot de passe, gains du livreur dans la devise de la commande.
 - Test de bout en bout automatique (`e2e-test-env`) : 25 contrôles, client / restaurant / livreur / admin.
+- Recette Stripe en mode test automatique (workflow « Recette Stripe en mode TEST », `scripts/stripe-recette.js`, aucune carte réelle) :
+  carte acceptée, confirmation rejouée, carte refusée (fonds insuffisants), remboursement total par l'admin (Stripe et commande alignés,
+  second remboursement refusé), paiement après annulation (remboursé automatiquement), litige (commande signalée via le webhook de test).
+  Dernier run : 9/9 (run n°12). Reste à vérifier : le rejeu d'un webhook signé (déduplication), qui demande le secret GitHub `STRIPE_TEST_WEBHOOK_SECRET`.
+  Cette recette a révélé et fait corriger un vrai défaut : un motif de remboursement en texte libre provoquait une erreur 500 (#185).
 
 ## 0 bis. E-mail (mot de passe oublié) : à configurer avant l'ouverture
 
