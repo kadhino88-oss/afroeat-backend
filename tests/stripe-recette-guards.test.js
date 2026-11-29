@@ -53,6 +53,7 @@ test('le bouton lit les secrets du dépôt (sans environnement) et refuse une cl
   assert.doesNotMatch(wf, /inputs\.environment/);
   assert.match(wf, /sk_live_\*\|rk_live_\*\)/);
   assert.match(wf, /TEST_MONGO_URI" = "\$PLACES_MONGO_URI"/);
+  assert.doesNotMatch(wf, /toJSON\(secrets\)/); // jamais tous les secrets dans une étape
   assert.match(wf, /permissions:\n\s+contents: read/);
   const src = fs.readFileSync(script, 'utf8');
   assert.match(src, /livemode === true/);

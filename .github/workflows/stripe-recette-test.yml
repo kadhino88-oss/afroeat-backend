@@ -38,8 +38,6 @@ jobs:
           TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
-          ALL_SECRETS: ${{ toJSON(secrets) }}
-          ALL_VARS: ${{ toJSON(vars) }}
         run: |
           if [ -z "$TEST_MONGO_URI" ] || [ -z "$TEST_OWNER_PASSWORD" ]; then
             echo "::error::Secrets TEST_MONGO_URI et TEST_OWNER_PASSWORD requis."
@@ -54,10 +52,11 @@ jobs:
             sk_test_*|rk_test_*) ;;
             sk_live_*|rk_live_*) echo "::error::Clé Stripe RÉELLE détectée dans l'environnement : refusé."; exit 1 ;;
             *)
-              # Diagnostic : uniquement des NOMS (jamais de valeurs), pour trouver où la clé a été enregistrée.
-              echo "Noms de SECRETS contenant « stripe » visibles par ce job : $(echo "$ALL_SECRETS" | jq -r 'keys[]' | grep -i stripe | tr '\n' ' ' || true)"
-              echo "Noms de VARIABLES contenant « stripe » (onglet Variables, pas Secrets) : $(echo "$ALL_VARS" | jq -r 'keys[]' | grep -i stripe | tr '\n' ' ' || true)"
-              echo "::error::Aucune clé Stripe de test (sk_test_…) visible : ajoute un SECRET (onglet Secrets, pas Variables) nommé exactement STRIPE_TEST_SECRET_KEY, dans le dépôt (Settings > Secrets and variables > Actions)."
+              # Diagnostic : on n'indique que l'état (renseigné ou vide) des noms attendus, jamais de valeur.
+              for NAME in STRIPE_TEST_SECRET_KEY STRIPE_SECRET_KEY; do
+                if [ -n "${!NAME}" ]; then echo "$NAME : renseigné mais ne commence pas par sk_test_ / rk_test_"; else echo "$NAME : vide ou absent pour ce job"; fi
+              done
+              echo "::error::Aucune clé Stripe de test (sk_test_…) visible : ajoute un SECRET (onglet Secrets, pas Variables, onglet Actions) nommé exactement STRIPE_TEST_SECRET_KEY dans ce dépôt (afroeat-backend)."
               exit 1 ;;
           esac
       - name: Préparer les comptes et le menu de test
