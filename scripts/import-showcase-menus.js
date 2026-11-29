@@ -47,6 +47,16 @@ const planImport = ({ spec, restaurants = [], places = [], itemCount = 0, owner 
   return { action: 'import', mode: 'création depuis le lieu d’annuaire', placeId: String(places[0]._id), items: spec.items.length };
 };
 
+// Retrait : uniquement les fiches du compte « vitrine » suspendu, et seulement si aucune commande ne s'y rapporte.
+const planRemoval = ({ owner, restaurants = [], orderCount = 0 }) => {
+  if (!owner) return { action: 'skip', reason: 'aucun compte vitrine : rien à retirer' };
+  if (owner.role !== 'restaurant' || owner.accountStatus !== 'suspended') {
+    return { action: 'skip', reason: 'le compte vitrine n’est pas un compte restaurant suspendu : arrêt par prudence' };
+  }
+  if (orderCount > 0) return { action: 'skip', reason: `${orderCount} commande(s) rattachée(s) : arrêt par prudence` };
+  return { action: 'remove', restaurants: restaurants.length };
+};
+
 const ensureShowcaseOwner = async () => {
   const existing = await User.findOne({ email: SHOWCASE_OWNER_EMAIL }).select('_id role accountStatus');
   if (existing) {
@@ -74,7 +84,39 @@ const main = async () => {
     process.exit(1);
   }
   const dbName = await connectOfficialDatabase(mongoose, process.env.MONGO_URI);
-  console.log(`Base : ${dbName} — ${apply ? 'ÉCRITURE' : 'SIMULATION (rien n’est écrit)'}`);
+  const action = String(process.env.ACTION || 'import').toLowerCase();
+  console.log(`Base : ${dbName} — ${apply ? 'ÉCRITURE' : 'SIMULATION (rien n’est écrit)'} — action : ${action}`);
+
+  if (action === 'remove') {
+    const owner = await User.findOne({ email: SHOWCASE_OWNER_EMAIL }).select('_id role accountStatus').lean();
+    const restaurants = owner ? await Restaurant.find({ owner: owner._id }).select('_id name').lean() : [];
+    const ids = restaurants.map((r) => r._id);
+    const orderCount = ids.length ? await mongoose.connection.collection('orders').countDocuments({ restaurant: { $in: ids } }) : 0;
+    const removal = planRemoval({ owner, restaurants, orderCount });
+    console.log(`Fiches vitrine : ${restaurants.map((r) => `« ${r.name} »`).join(', ') || 'aucune'}`);
+    console.log(`Décision : ${removal.action === 'remove' ? 'RETIRER' : `ignorer (${removal.reason})`}`);
+    if (removal.action === 'remove' && apply) {
+      const unclaimed = await Place.updateMany({ claimedRestaurant: { $in: ids } }, { $set: { claimedRestaurant: null } });
+      const items = await MenuItem.deleteMany({ restaurant: { $in: ids } });
+      const fiches = await Restaurant.deleteMany({ _id: { $in: ids }, owner: owner._id });
+      await User.deleteOne({ _id: owner._id, email: SHOWCASE_OWNER_EMAIL });
+      console.log(`✔ ${fiches.deletedCount} fiche(s), ${items.deletedCount} plat(s) retirés ; ${unclaimed.modifiedCount} lieu(x) d'annuaire de nouveau visible(s) ; compte vitrine supprimé.`);
+    }
+    await mongoose.disconnect();
+    return;
+  }
+
+  // Ville manquante d'une fiche vitrine déjà créée (l'annuaire ne la donnait pas) : complétée, jamais écrasée.
+  if (apply) {
+    const showcaseOwner = await User.findOne({ email: SHOWCASE_OWNER_EMAIL, role: 'restaurant', accountStatus: 'suspended' }).select('_id').lean();
+    for (const spec of MENUS.filter((m) => m.city && showcaseOwner)) {
+      const fixed = await Restaurant.updateMany(
+        { owner: showcaseOwner._id, name: new RegExp(escapeRegex(spec.token), 'i'), city: { $in: ['', null] } },
+        { $set: { city: spec.city } }
+      );
+      if (fixed.modifiedCount) console.log(`✔ ville « ${spec.city} » ajoutée à ${fixed.modifiedCount} fiche(s) (${spec.key}).`);
+    }
+  }
 
   for (const spec of MENUS) {
     const nameFilter = { name: new RegExp(escapeRegex(spec.token), 'i') };
@@ -112,7 +154,7 @@ const main = async () => {
         businessType: 'restaurant',
         phone: safePhone(place.phone),
         address: place.address || '',
-        city: place.city || '',
+        city: place.city || spec.city || '',
         country: spec.country,
         currency: currencyFor(spec.country),
         image: safeUrl(place.imageUrl),
@@ -158,4 +200,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { planImport, NOTICE, SHOWCASE_OWNER_EMAIL };
+module.exports = { planImport, planRemoval, NOTICE, SHOWCASE_OWNER_EMAIL };

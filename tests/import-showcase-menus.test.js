@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const MENUS = require('../data/showcase/menus');
-const { planImport, NOTICE, SHOWCASE_OWNER_EMAIL } = require('../scripts/import-showcase-menus');
+const { planImport, planRemoval, NOTICE, SHOWCASE_OWNER_EMAIL } = require('../scripts/import-showcase-menus');
 
 const root = path.join(__dirname, '..');
 const spec = MENUS[0];
@@ -41,17 +41,28 @@ test('plan : fiche existante sans menu, ou création depuis un lieu d’annuaire
   assert.equal(creation.placeId, 'p1');
 });
 
-test('le script ne supprime rien, ne crée aucune fiche, cible la base officielle ; le bouton exige la confirmation', () => {
+test('retrait : seulement le compte vitrine suspendu, sans commande rattachée', () => {
+  const vitrine = { role: 'restaurant', accountStatus: 'suspended' };
+  assert.match(planRemoval({ owner: null }).reason, /rien à retirer/);
+  assert.match(planRemoval({ owner: { role: 'restaurant', accountStatus: 'active' } }).reason, /prudence/);
+  assert.match(planRemoval({ owner: { role: 'admin', accountStatus: 'suspended' } }).reason, /prudence/);
+  assert.match(planRemoval({ owner: vitrine, restaurants: [{}], orderCount: 2 }).reason, /2 commande/);
+  assert.deepEqual(planRemoval({ owner: vitrine, restaurants: [{}, {}] }), { action: 'remove', restaurants: 2 });
+});
+
+test('le script cible la base officielle, reste scopé au compte vitrine ; le bouton exige la confirmation', () => {
   const src = fs.readFileSync(path.join(root, 'scripts', 'import-showcase-menus.js'), 'utf8');
-  assert.doesNotMatch(src, /deleteMany|deleteOne|remove\(|drop\(/);
+  assert.doesNotMatch(src, /drop\(|Restaurant\.deleteMany\(\{\s*\}\)|MenuItem\.deleteMany\(\{\s*\}\)/);
+  assert.match(src, /deleteMany\(\{ _id: \{ \$in: ids \}, owner: owner\._id \}\)/);
   assert.match(src, /accountStatus: 'suspended'/);
   assert.match(src, /isOpen: false/);
-  assert.match(SHOWCASE_OWNER_EMAIL, /@afroeat\.invalid$/);
   assert.match(src, /connectOfficialDatabase/);
+  assert.match(SHOWCASE_OWNER_EMAIL, /@afroeat\.invalid$/);
   assert.match(NOTICE, /n'est pas partenaire AfroEat/);
   assert.match(NOTICE, /commande indisponible/);
   const wf = fs.readFileSync(path.join(root, '.github', 'workflows', 'import-showcase-menus.yml'), 'utf8');
   assert.match(wf, /CONFIRM" != "afroeatDB"/);
   assert.match(wf, /PLACES_MONGO_URI/);
+  assert.match(wf, /ACTION: \$\{\{ inputs\.action \}\}/);
   assert.match(wf, /permissions:\n\s+contents: read/);
 });
