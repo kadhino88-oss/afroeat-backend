@@ -77,6 +77,9 @@ Le parcours « Mot de passe oublié » est prêt mais **n'envoie rien tant qu'un
 ## 5. Ouverture progressive
 
 1. Un seul restaurant réel, quelques commandes réelles de faible montant, remboursement testé.
+   Pour le tout premier test avec votre carte : bouton GitHub « Restaurant pilote (test réel) » (`scripts/pilot-restaurant.js`).
+   La fiche « PILOTE — test réel BK Entreprise » (2 plats à 1 et 2) est masquée et ne prend aucune commande ;
+   `open` la rend commandable le temps du test, `close` la masque, puis remboursement depuis l'administration.
 2. Vérifier dans Stripe : paiement, commission, versement au restaurant, versement au livreur.
 3. Seulement ensuite, ouvrir aux autres restaurants et aux clients.
 

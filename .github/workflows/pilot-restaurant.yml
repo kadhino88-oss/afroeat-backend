@@ -1,0 +1,94 @@
+name: Restaurant pilote (test réel)
+
+# Bouton manuel. Gère UNE fiche « PILOTE — test réel BK Entreprise » sur la base officielle, pour tester un vrai paiement
+# de 1 ou 2 avec votre carte. Elle est MASQUÉE et ne prend aucune commande tant que vous ne lancez pas « open ».
+#   create : crée la fiche (masquée, fermée, 2 plats à 1 et 2) pour un compte restaurant ACTIF existant (aucun compte créé)
+#   open   : la rend visible et commandable        close : la masque et la ferme       remove : la supprime (sans commande)
+# 1) Lancer d'abord SANS « apply » : simulation, rien n'est écrit.  2) Puis avec « apply » et confirm = afroeatDB.
+# Secret requis : PLACES_MONGO_URI.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "create / open / close / remove"
+        type: choice
+        default: create
+        options: [create, open, close, remove]
+      owner_email:
+        description: "E-mail du compte RESTAURANT actif propriétaire de la fiche pilote"
+        type: string
+        required: true
+      address:
+        description: "create : adresse de la fiche (5 caractères minimum)"
+        type: string
+        default: ""
+      city:
+        description: "create : ville"
+        type: string
+        default: ""
+      country:
+        description: "create : Suisse ou France"
+        type: choice
+        default: Suisse
+        options: [Suisse, France]
+      postal_code:
+        description: "create : code postal (facultatif)"
+        type: string
+        default: ""
+      phone:
+        description: "create : téléphone (facultatif)"
+        type: string
+        default: ""
+      apply:
+        description: "Écrire réellement (sinon : simulation)"
+        type: boolean
+        default: false
+      confirm:
+        description: "Pour apply : taper exactement afroeatDB"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pilot-restaurant
+  cancel-in-progress: false
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Vérifier la confirmation
+        env:
+          APPLY: ${{ inputs.apply }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          if [ "$APPLY" = "true" ] && [ "$CONFIRM" != "afroeatDB" ]; then
+            echo "::error::Pour écrire, tapez exactement afroeatDB dans « confirm »."
+            exit 1
+          fi
+      - name: Fiche pilote (ou simulation)
+        env:
+          MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          APPLY: ${{ inputs.apply }}
+          ACTION: ${{ inputs.action }}
+          OWNER_EMAIL: ${{ inputs.owner_email }}
+          PILOT_ADDRESS: ${{ inputs.address }}
+          PILOT_CITY: ${{ inputs.city }}
+          PILOT_COUNTRY: ${{ inputs.country }}
+          PILOT_POSTAL: ${{ inputs.postal_code }}
+          PILOT_PHONE: ${{ inputs.phone }}
+        run: |
+          if [ -z "$MONGO_URI" ]; then
+            echo "::error::Le secret PLACES_MONGO_URI est absent."
+            exit 1
+          fi
+          node scripts/pilot-restaurant.js
