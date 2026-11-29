@@ -1134,11 +1134,16 @@ const refundPayment = async (req, res) => {
 
     // Stripe n'accepte que trois motifs : un texte libre devient une note jointe, jamais le « reason ».
     const { reason: refundReason, note: refundNote } = normalizeRefundReason(reason);
-    const refund = await stripe.refunds.create({
-      payment_intent: order.stripePaymentIntentId,
-      reason: refundReason,
-      metadata: { orderId: String(order._id), ...(refundNote ? { adminNote: refundNote } : {}) },
-    });
+    // Clé d'idempotence : un double-clic ou un rejeu réseau ne crée jamais deux remboursements.
+    // Elle change après un remboursement échoué (stripeRefundId renseigné) pour permettre une nouvelle tentative.
+    const refund = await stripe.refunds.create(
+      {
+        payment_intent: order.stripePaymentIntentId,
+        reason: refundReason,
+        metadata: { orderId: String(order._id), ...(refundNote ? { adminNote: refundNote } : {}) },
+      },
+      { idempotencyKey: `refund_order_${order._id}_${order.stripeRefundId || 'first'}` }
+    );
 
     order.stripeRefundId = refund.id;
     if (refund.status === 'succeeded') {

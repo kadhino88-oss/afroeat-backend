@@ -279,6 +279,27 @@ test('remboursement admin : un motif en texte libre n\'est jamais transmis tel q
   assert.equal(calls.refundsCreate[0].params.metadata.adminNote, undefined);
 });
 
+test('remboursement admin : clé d\'idempotence stable par commande, nouvelle clé après un remboursement échoué', async () => {
+  const refundOnce = async (orderExtra) => {
+    store.clear(); double.entries.length = 0; calls.refundsCreate.length = 0;
+    h.addOrder({ paymentStatus: 'Payé', ...orderExtra });
+    const res = createRes();
+    await controller.refundPayment({ user: { role: 'admin' }, body: { orderId: ORDER_ID } }, res);
+    return res;
+  };
+  assert.equal((await refundOnce({})).statusCode, 200);
+  const first = calls.refundsCreate[0].options.idempotencyKey;
+  assert.equal(first, `refund_order_${ORDER_ID}_first`);
+
+  // Même commande, même état : même clé (un double-clic ne crée pas deux remboursements chez Stripe).
+  await refundOnce({});
+  assert.equal(calls.refundsCreate[0].options.idempotencyKey, first);
+
+  // Après un remboursement échoué, la clé change : l'admin peut réessayer.
+  await refundOnce({ stripeRefundId: 're_failed_1' });
+  assert.equal(calls.refundsCreate[0].options.idempotencyKey, `refund_order_${ORDER_ID}_re_failed_1`);
+});
+
 // --- Transferts et réversions Connect --------------------------------------------------------
 
 const delivered = (extra = {}) => {
