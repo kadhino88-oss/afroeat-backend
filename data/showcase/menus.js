@@ -66,6 +66,7 @@ module.exports = [
     key: 'nyala-barka',
     token: 'nyala',
     country: 'Suisse',
+    city: 'Genève', // l'annuaire ne donne que « 4 Rue Gourgas » (tél. +41 22 = canton de Genève)
     cuisine: 'Africaine',
     source: 'https://www.nyalabarka.ch/',
     items: [
