@@ -20,7 +20,7 @@ après les contrôles ci-dessous.
 - Recette Stripe en mode test automatique (workflow « Recette Stripe en mode TEST », `scripts/stripe-recette.js`, aucune carte réelle) :
   carte acceptée, confirmation rejouée, carte refusée (fonds insuffisants), remboursement total par l'admin (Stripe et commande alignés,
   second remboursement refusé), paiement après annulation (remboursé automatiquement), litige (commande signalée via le webhook de test).
-  Dernier run : 9/9 (run n°12). Reste à vérifier : le rejeu d'un webhook signé (déduplication), qui demande le secret GitHub `STRIPE_TEST_WEBHOOK_SECRET`.
+  Rejeu d'un webhook signé (déduplication) : 200 puis « doublon », état inchangé. Dernier run : 9/9, aucune étape non vérifiée (run n°14).
   Cette recette a révélé et fait corriger un vrai défaut : un motif de remboursement en texte libre provoquait une erreur 500 (#185).
 
 ## 0 bis. E-mail (mot de passe oublié) : à configurer avant l'ouverture
