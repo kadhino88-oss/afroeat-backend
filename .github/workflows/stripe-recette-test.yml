@@ -2,19 +2,13 @@ name: Recette Stripe en mode TEST
 
 # Bouton manuel. Rejoue les paiements en MODE TEST contre l'API de TEST (jamais la production) : carte acceptée,
 # carte refusée, remboursement, paiement après annulation, litige, webhook rejoué.
-# Les secrets sont lus dans l'ENVIRONNEMENT GitHub choisi (Settings > Environments), par défaut « test » :
+# Les secrets sont lus au niveau du DÉPÔT (Settings > Secrets and variables > Actions > onglet « Secrets ») :
 #   STRIPE_TEST_SECRET_KEY (ou STRIPE_SECRET_KEY) = clé sk_test_…   (obligatoire, une clé réelle est refusée)
 #   STRIPE_TEST_WEBHOOK_SECRET = whsec_… du point de réception de TEST (facultatif : active le test du webhook rejoué)
 # Secrets du dépôt déjà utilisés par le test de bout en bout : TEST_MONGO_URI et TEST_OWNER_PASSWORD.
 # Aucune clé ni aucun jeton n'est affiché.
 on:
   workflow_dispatch:
-    inputs:
-      environment:
-        description: "Nom de l'environnement GitHub qui contient les secrets de test"
-        required: true
-        type: string
-        default: test
 
 permissions:
   contents: read
@@ -27,7 +21,6 @@ jobs:
   recette:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ inputs.environment }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -64,7 +57,7 @@ jobs:
               # Diagnostic : uniquement des NOMS (jamais de valeurs), pour trouver où la clé a été enregistrée.
               echo "Noms de SECRETS contenant « stripe » visibles par ce job : $(echo "$ALL_SECRETS" | jq -r 'keys[]' | grep -i stripe | tr '\n' ' ' || true)"
               echo "Noms de VARIABLES contenant « stripe » (onglet Variables, pas Secrets) : $(echo "$ALL_VARS" | jq -r 'keys[]' | grep -i stripe | tr '\n' ' ' || true)"
-              echo "::error::Aucune clé Stripe de test (sk_test_…) visible : ajoute un SECRET (onglet Secrets, pas Variables) nommé exactement STRIPE_TEST_SECRET_KEY, dans le dépôt ou dans l'environnement « ${{ inputs.environment }} »."
+              echo "::error::Aucune clé Stripe de test (sk_test_…) visible : ajoute un SECRET (onglet Secrets, pas Variables) nommé exactement STRIPE_TEST_SECRET_KEY, dans le dépôt (Settings > Secrets and variables > Actions)."
               exit 1 ;;
           esac
       - name: Préparer les comptes et le menu de test
