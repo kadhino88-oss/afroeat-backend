@@ -20,6 +20,7 @@ const {
   reconcileOrderPayout,
 } = require('../utils/marketplacePayouts');
 const { handleConnectedAccountUpdated } = require('./connectController');
+const { normalizeRefundReason } = require('../utils/refundReason');
 const ledger = require('../utils/ledger');
 const { evaluatePaymentChannel } = require('../utils/paymentChannel');
 const { getOrderPaymentCreationBlock } = require('../utils/orderPaymentGuard');
@@ -1131,9 +1132,12 @@ const refundPayment = async (req, res) => {
       });
     }
 
+    // Stripe n'accepte que trois motifs : un texte libre devient une note jointe, jamais le « reason ».
+    const { reason: refundReason, note: refundNote } = normalizeRefundReason(reason);
     const refund = await stripe.refunds.create({
       payment_intent: order.stripePaymentIntentId,
-      reason: reason || 'requested_by_customer',
+      reason: refundReason,
+      metadata: { orderId: String(order._id), ...(refundNote ? { adminNote: refundNote } : {}) },
     });
 
     order.stripeRefundId = refund.id;

@@ -259,6 +259,26 @@ test('remboursement admin (/refund) : écriture refund ; ledger en panne -> mêm
   assert.equal(double.entries.length, 0);
 });
 
+test('remboursement admin : un motif en texte libre n\'est jamais transmis tel quel à Stripe (sinon erreur 500)', async () => {
+  const run = async (reason) => {
+    store.clear(); double.entries.length = 0; calls.refundsCreate.length = 0;
+    h.addOrder({ paymentStatus: 'Payé' });
+    const res = createRes();
+    await controller.refundPayment({ user: { role: 'admin' }, body: { orderId: ORDER_ID, reason } }, res);
+    return res;
+  };
+  const free = await run('Client mécontent, plat froid');
+  assert.equal(free.statusCode, 200);
+  assert.equal(calls.refundsCreate[0].params.reason, 'requested_by_customer');
+  assert.equal(calls.refundsCreate[0].params.metadata.adminNote, 'Client mécontent, plat froid');
+  assert.equal(calls.refundsCreate[0].params.metadata.orderId, ORDER_ID);
+
+  const fraud = await run('fraudulent');
+  assert.equal(fraud.statusCode, 200);
+  assert.equal(calls.refundsCreate[0].params.reason, 'fraudulent');
+  assert.equal(calls.refundsCreate[0].params.metadata.adminNote, undefined);
+});
+
 // --- Transferts et réversions Connect --------------------------------------------------------
 
 const delivered = (extra = {}) => {
