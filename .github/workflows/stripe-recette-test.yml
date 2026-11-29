@@ -1,0 +1,75 @@
+name: Recette Stripe en mode TEST
+
+# Bouton manuel. Rejoue les paiements en MODE TEST contre l'API de TEST (jamais la production) : carte acceptée,
+# carte refusée, remboursement, paiement après annulation, litige, webhook rejoué.
+# Les secrets sont lus dans l'ENVIRONNEMENT GitHub choisi (Settings > Environments), par défaut « test » :
+#   STRIPE_TEST_SECRET_KEY (ou STRIPE_SECRET_KEY) = clé sk_test_…   (obligatoire, une clé réelle est refusée)
+#   STRIPE_TEST_WEBHOOK_SECRET = whsec_… du point de réception de TEST (facultatif : active le test du webhook rejoué)
+# Secrets du dépôt déjà utilisés par le test de bout en bout : TEST_MONGO_URI et TEST_OWNER_PASSWORD.
+# Aucune clé ni aucun jeton n'est affiché.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Nom de l'environnement GitHub qui contient les secrets de test"
+        required: true
+        type: string
+        default: test
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stripe-recette-test
+  cancel-in-progress: false
+
+jobs:
+  recette:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Vérifier les secrets (jamais la vraie base, clé de test seulement)
+        env:
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+        run: |
+          if [ -z "$TEST_MONGO_URI" ] || [ -z "$TEST_OWNER_PASSWORD" ]; then
+            echo "::error::Secrets TEST_MONGO_URI et TEST_OWNER_PASSWORD requis."
+            exit 1
+          fi
+          if [ "$TEST_MONGO_URI" = "$PLACES_MONGO_URI" ]; then
+            echo "::error::TEST_MONGO_URI est identique à la vraie base : refusé."
+            exit 1
+          fi
+          KEY="${STRIPE_TEST_SECRET_KEY:-$STRIPE_SECRET_KEY}"
+          case "$KEY" in
+            sk_test_*|rk_test_*) ;;
+            sk_live_*|rk_live_*) echo "::error::Clé Stripe RÉELLE détectée dans l'environnement : refusé."; exit 1 ;;
+            *) echo "::error::Aucune clé Stripe de test (sk_test_…) dans l'environnement « ${{ inputs.environment }} » : ajoute STRIPE_TEST_SECRET_KEY."; exit 1 ;;
+          esac
+      - name: Préparer les comptes et le menu de test
+        env:
+          AFROEAT_ENV: staging
+          MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
+        run: node scripts/seed-test-restaurant.js
+      - name: Recette des paiements sur l'API de test
+        env:
+          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_TEST_WEBHOOK_SECRET: ${{ secrets.STRIPE_TEST_WEBHOOK_SECRET }}
+        run: node scripts/stripe-recette.js
