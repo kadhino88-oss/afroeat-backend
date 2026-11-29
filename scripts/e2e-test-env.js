@@ -125,9 +125,13 @@ const main = async () => {
     }
     expect(response.status === 200, `santé ${response.status}`);
     expect(json?.database?.connected === true, 'base non connectée');
-    expect(json?.database?.name === 'afroeat_test', `mauvaise base : ${json?.database?.name || 'inconnue (définis HEALTH_DETAILS_TOKEN, identique à celui du serveur)'}`);
+    // Sans jeton de santé, le serveur masque le nom de la base (durcissement du 26/11). On n'échoue alors pas : l'identité
+    // de la base est prouvée par l'étape suivante (le menu créé avec TEST_MONGO_URI doit être servi par l'API), et le
+    // workflow refuse déjà une TEST_MONGO_URI identique à la vraie base. Un nom visible mais différent échoue toujours.
+    const dbName = json?.database?.name;
+    if (dbName) expect(dbName === 'afroeat_test', `mauvaise base : ${dbName}`);
     expect(json?.features?.stripe === true, 'Stripe inactif');
-    return `base ${json.database.name}`;
+    return dbName ? `base ${dbName}` : 'nom de la base masqué (pas de jeton) : identité prouvée par le menu de test';
   });
 
   await step('menu du restaurant de test disponible', async () => {
@@ -367,7 +371,9 @@ const main = async () => {
         const assign = await call('PUT', `/orders/${orderId}/assign-driver`, { token: state.owner.token, body: { deliveryPerson: state.courier.id } });
         expect(assign.status === 409 && assign.json?.code === 'SELF_DELIVERY_ORDER', `assignation : ${assign.status} ${assign.json?.code}`);
       }
-      for (const status of ['Confirmée', 'En préparation', 'En livraison', 'Livrée']) {
+      // Choisir « espèces » confirme déjà la commande (PR #148) : le restaurant la prépare directement. Si la commande
+      // n'était pas « Confirmée », « En préparation » serait refusé (403) et ce test échouerait.
+      for (const status of ['En préparation', 'En livraison', 'Livrée']) {
         response = await call('PUT', `/orders/${orderId}/status`, { token: state.owner.token, body: { status } });
         expectStatus(response, 200, `${status} : `);
       }
