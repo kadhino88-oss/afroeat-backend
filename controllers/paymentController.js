@@ -11,6 +11,7 @@ const {
 const { isFullyRefundedCharge } = require('../utils/refundGuards');
 const { toMinorUnits, fromMinorUnits, getMinAmount } = require('../utils/currency');
 const { refundCancelledOrder, applyRefundResult } = require('../utils/orderRefund');
+const { refundDuplicatePayment } = require('../utils/duplicatePayment');
 const StripeEvent = require('../models/StripeEvent');
 const { claimEvent, completeEvent, releaseEvent } = require('../utils/stripeEventLog');
 const {
@@ -191,6 +192,25 @@ const markOrderAsPaid = async (args) => {
   const order = await markOrderAsPaidCore(args);
   await recordPaymentInLedger(order, args || {});
   return order;
+};
+
+// Second paiement réussi pour une commande déjà payée par un autre paiement : remboursé automatiquement
+// (idempotent). Ne lève jamais : le webhook doit répondre normalement, un échec est journalisé pour rapprochement.
+const refundIfDuplicatePayment = async ({ orderId, paymentIntent = null, checkoutSession = null }) => {
+  try {
+    if (!orderId || !isValidObjectId(orderId)) return { refunded: false };
+    const order = await Order.findById(orderId);
+    const result = await refundDuplicatePayment({ order, paymentIntent, checkoutSession, stripe, toStripeAmount });
+    if (result.refunded) {
+      console.warn(`PAIEMENT EN DOUBLON remboursé : commande ${orderId}, paiement ${result.paymentIntentId}.`);
+    } else if (result.failed) {
+      console.error(`PAIEMENT EN DOUBLON NON REMBOURSÉ (${orderId}, ${result.paymentIntentId}) : ${result.reason}. Rapprochement manuel requis.`);
+    }
+    return result;
+  } catch (error) {
+    console.error('DUPLICATE PAYMENT CHECK ERROR =>', { orderId, name: error?.name, code: error?.code });
+    return { refunded: false, failed: true, reason: 'check_error' };
+  }
 };
 
 const getAuthorizedOrder = async (orderId, req) => {
@@ -703,6 +723,7 @@ const handleWebhook = async (req, res) => {
           } else {
             console.error(`Webhook Checkout ignoré : validation commande impossible (${orderId}, ${session.id}).`);
           }
+          await refundIfDuplicatePayment({ orderId, checkoutSession: session });
         }
 
         break;
@@ -720,6 +741,7 @@ const handleWebhook = async (req, res) => {
           } else {
             console.error(`Webhook PaymentIntent ignoré : validation commande impossible (${orderId}, ${paymentIntent.id}).`);
           }
+          await refundIfDuplicatePayment({ orderId, paymentIntent });
         }
 
         break;
