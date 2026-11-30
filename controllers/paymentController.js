@@ -12,6 +12,7 @@ const { isFullyRefundedCharge } = require('../utils/refundGuards');
 const { toMinorUnits, fromMinorUnits, getMinAmount } = require('../utils/currency');
 const { refundCancelledOrder, applyRefundResult } = require('../utils/orderRefund');
 const { refundDuplicatePayment } = require('../utils/duplicatePayment');
+const { alertPaymentIssue } = require('../utils/paymentAlert');
 const StripeEvent = require('../models/StripeEvent');
 const { claimEvent, completeEvent, releaseEvent } = require('../utils/stripeEventLog');
 const {
@@ -133,6 +134,7 @@ const markOrderAsPaidCore = async ({
     const refund = await refundCancelledOrder(claimed, stripe);
     if (!refund.refunded) {
       console.error(`REMBOURSEMENT TARDIF NON EFFECTUÉ (${claimed._id}) : ${refund.reason}. Rapprochement manuel requis.`);
+      await alertPaymentIssue({ kind: 'late_refund_failed', orderId: String(claimed._id), stripeId: claimed.stripePaymentIntentId, reason: refund.reason });
     }
     return claimed;
   }
@@ -205,6 +207,7 @@ const refundIfDuplicatePayment = async ({ orderId, paymentIntent = null, checkou
       console.warn(`PAIEMENT EN DOUBLON remboursé : commande ${orderId}, paiement ${result.paymentIntentId}.`);
     } else if (result.failed) {
       console.error(`PAIEMENT EN DOUBLON NON REMBOURSÉ (${orderId}, ${result.paymentIntentId}) : ${result.reason}. Rapprochement manuel requis.`);
+      await alertPaymentIssue({ kind: 'duplicate_refund_failed', orderId: String(orderId), stripeId: result.paymentIntentId, reason: result.reason });
     }
     return result;
   } catch (error) {
@@ -812,6 +815,7 @@ const handleWebhook = async (req, res) => {
                 order.refundError = `Remboursement Stripe en échec (${refund.failure_reason || refund.status || 'failed'}) : rapprochement requis.`.slice(0, 300);
                 await order.save();
                 console.error(`REMBOURSEMENT STRIPE EN ÉCHEC : commande ${order._id}, refund ${refund.id}.`);
+                await alertPaymentIssue({ kind: 'refund_failed', orderId: String(order._id), stripeId: refund.id, reason: refund.failure_reason || refund.status });
               }
             } else if (refund.status === 'succeeded' && order.paymentStatus === 'Payé') {
               applyRefundResult(order, refund);
@@ -902,6 +906,7 @@ const handleWebhook = async (req, res) => {
           await flagOrderDispute(paymentIntentId, dispute.id);
         }
         console.warn('Litige Stripe créé :', { disputeId: dispute.id, reason: dispute.reason });
+        await alertPaymentIssue({ kind: 'dispute_opened', stripeId: dispute.id, reason: dispute.reason });
         break;
       }
 
@@ -928,6 +933,7 @@ const handleWebhook = async (req, res) => {
               await ledger.recordDisputeLost(order, dispute);
               await handleLostDisputePayout(order);
               console.warn('Litige Stripe perdu traité :', { orderId: String(order._id), disputeId: dispute.id });
+              await alertPaymentIssue({ kind: 'dispute_lost', orderId: String(order._id), stripeId: dispute.id, reason: dispute.reason });
             } else {
               order.payoutStatus = 'reconciliation_required';
               order.payoutError = 'Litige Stripe clos sans gain confirmé : règlement à examiner manuellement.';
