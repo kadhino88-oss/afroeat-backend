@@ -49,7 +49,8 @@ test('contenu : action à faire, identifiants non secrets, aucune donnée person
 
 test('les valeurs venant de Stripe ou de la base sont assainies (pas d\'injection de lignes ni de HTML)', () => {
   const email = buildPaymentAlertEmail({ kind: 'refund_failed', orderId: 'x\nBcc: pirate@x.ch', stripeId: '<script>', reason: 'a b\r\nc' });
-  assert.doesNotMatch(email.text, /<script>/);
+  // Aucun caractère de balise ne survit à l'assainissement (quelle que soit la casse).
+  assert.equal(/[<>]/.test(email.text), false);
   assert.equal(email.text.split('\n').filter((line) => /^Bcc:/i.test(line)).length, 0);
   assert.doesNotMatch(email.text, /\r/);
 });
