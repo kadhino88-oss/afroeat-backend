@@ -62,7 +62,7 @@ Chaque point a **son propre secret** : ne jamais réutiliser celui de l'autre.
 | `ADMIN_WEB_ORIGINS` | site d'administration | limite l'origine des connexions admin |
 | `CRON_SECRET` | défini | protège les tâches planifiées (relance des versements 02:00, rapprochement du ledger 03:00 UTC) |
 | `HEALTH_DETAILS_TOKEN` | défini | détails de santé réservés |
-| `ALERT_EMAIL` | optionnel | destinataire des alertes de rapprochement (sinon `PARTNER_NOTIFY_EMAIL`) |
+| `ALERT_EMAIL` | optionnel | destinataire des alertes de rapprochement du ledger **et** des anomalies de paiement (litige, doublon ou remboursement en échec ; sinon `PARTNER_NOTIFY_EMAIL`) |
 
 Le plan Vercel gratuit limite les tâches planifiées à **une exécution par jour** chacune.
 
