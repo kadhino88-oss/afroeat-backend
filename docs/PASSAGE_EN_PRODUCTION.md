@@ -47,14 +47,15 @@ Le parcours « Mot de passe oublié » est prêt mais **n'envoie rien tant qu'un
 - [ ] Définir le pays de la plateforme et les pays autorisés pour les versements
       (`STRIPE_PLATFORM_COUNTRY`, `STRIPE_CONNECT_COUNTRIES`, `STRIPE_CONNECT_CROSS_BORDER_COUNTRIES`).
 - [ ] Vérifier que la Suisse (CHF) et la France (EUR) sont bien prises en charge pour vos comptes connectés.
-- [ ] Créer le **webhook** live vers `<api>/api/payments/webhook` et copier son secret dans `STRIPE_WEBHOOK_SECRET`.
+- [ ] Créer le webhook live « Paiements » vers `<api>/api/payments/webhook`, avec les événements Stripe listés dans `docs/ENVIRONNEMENTS.md`, et stocker son secret dans `STRIPE_WEBHOOK_SECRET`.
+- [ ] Créer le webhook live Connect vers `<api>/api/payments/webhook/connect`, événement `account.updated`, et stocker son secret séparément dans `STRIPE_CONNECT_WEBHOOK_SECRET`.
 - [ ] Faire passer chaque restaurant et chaque livreur par l'inscription Stripe (vérification d'identité) avant son premier versement.
 - [ ] Activer Apple Pay / Google Pay si voulu (identifiant marchand Apple `merchant.com.afroeat` à créer dans le compte Apple).
 
 ## 2. Répartition des paiements
 
-- [ ] Décider la commission AFROEAT et la part livreur, puis renseigner `MARKETPLACE_RATES_JSON`
-      (par devise, en points de base : `{"CHF":{"commissionBps":...,"courierPayoutBps":...}}`).
+- [x] Grille du pilote CH/FR définie : 15 % sur les plats avec livraison AFROEAT, 8 % si le commerce livre lui-même, 80 % des frais de livraison au livreur, 100 % des pourboires, et 2,5 % de commission AFROEAT pendant les 30 premiers jours. Aucun abonnement obligatoire.
+- [ ] Vérifier dans Vercel `MARKETPLACE_RATES_JSON` : `CHF` et `EUR`, commission 1500 bps et part livreur 8000 bps. Voir `docs/GRILLE_TARIFAIRE_PILOTE.md`.
 - [ ] Faire valider ces taux par votre comptable (TVA, facturation de la commission).
 - [ ] Rejouer sur l'environnement de test avec `STRIPE_CONNECT_PAYOUTS_ENABLED=true` et des comptes connectés de test.
 

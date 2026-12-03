@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { resolveCommissionBps, floorDeliveryFee, courierMinimumFor } = require('../utils/partnerOffer');
+const { resolveCommissionBps, floorDeliveryFee, courierMinimumFor, offerSummary } = require('../utils/partnerOffer');
 const { calculateMarketplaceSplit } = require('../utils/marketplaceAccounting');
 
 const DAY = 86400000;
@@ -13,6 +13,10 @@ test('commission : 15 % standard, 8 % en livraison par le restaurant, 2,5 % le p
   assert.equal(resolveCommissionBps(1500, { createdAt: new Date(now - 10 * DAY) }, now), 250);
   assert.equal(resolveCommissionBps(1500, { createdAt: new Date(now - 31 * DAY) }, now), 1500);
   assert.equal(resolveCommissionBps(500, { ...old, selfDelivery: true }, now), 500, 'jamais au-dessus du taux configuré');
+});
+
+test('offre publique : le premier mois annonce 2,5 % de commission AFROEAT, pas des frais Stripe', () => {
+  assert.deepEqual(offerSummary().firstMonth, { days: 30, commissionPercent: 2.5 });
 });
 
 test('frais de livraison : jamais sous le minimum livreur quand AFROEAT livre', () => {
