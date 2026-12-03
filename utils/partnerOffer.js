@@ -6,14 +6,13 @@
  *
  * - Restaurant livré par AFROEAT : commission standard (MARKETPLACE_RATES_JSON, 15 %).
  * - Restaurant qui livre lui-même : 8 % seulement (il garde 100 % des frais de livraison).
- * - Premier mois (30 jours après l'ouverture de la fiche) : 0 % de commission AFROEAT,
- *   seuls 2,5 % de frais de paiement sont retenus (frais bancaires Stripe).
+ * - 30 premiers jours après l'ouverture de la fiche : commission AFROEAT de lancement à 2,5 %.
  * - Livreur : minimum garanti par course (3,50 € / 4 CHF). Les frais de livraison payés par le
  *   client ne descendent jamais sous ce minimum, et la part du livreur est relevée jusqu'au minimum
  *   sur la part plateforme des frais de livraison — jamais au-delà des frais encaissés.
  */
 const SELF_DELIVERY_COMMISSION_BPS = 800;
-const FIRST_MONTH_FEE_BPS = 250;
+const FIRST_MONTH_COMMISSION_BPS = 250;
 const FIRST_MONTH_DAYS = 30;
 const COURIER_MINIMUM = { EUR: 3.5, CHF: 4 };
 
@@ -27,7 +26,7 @@ const isInFirstMonth = (restaurant, now = Date.now()) => {
 /** Commission appliquée à ce restaurant (en points de base), jamais au-dessus du taux configuré. */
 const resolveCommissionBps = (baseBps, restaurant, now = Date.now()) => {
   const base = Number.isInteger(baseBps) ? baseBps : 0;
-  if (isInFirstMonth(restaurant, now)) return Math.min(base, FIRST_MONTH_FEE_BPS);
+  if (isInFirstMonth(restaurant, now)) return Math.min(base, FIRST_MONTH_COMMISSION_BPS);
   if (restaurant?.selfDelivery === true) return Math.min(base, SELF_DELIVERY_COMMISSION_BPS);
   return base;
 };
@@ -49,14 +48,14 @@ const floorDeliveryFee = (fee, currency, selfDelivery) => {
 
 const offerSummary = () => ({
   selfDeliveryCommissionPercent: SELF_DELIVERY_COMMISSION_BPS / 100,
-  firstMonth: { days: FIRST_MONTH_DAYS, commissionPercent: 0, paymentFeePercent: FIRST_MONTH_FEE_BPS / 100 },
+  firstMonth: { days: FIRST_MONTH_DAYS, commissionPercent: FIRST_MONTH_COMMISSION_BPS / 100 },
   courierMinimumPerDelivery: { ...COURIER_MINIMUM },
   tipsToCourierPercent: 100,
 });
 
 module.exports = {
   SELF_DELIVERY_COMMISSION_BPS,
-  FIRST_MONTH_FEE_BPS,
+  FIRST_MONTH_COMMISSION_BPS,
   FIRST_MONTH_DAYS,
   COURIER_MINIMUM,
   isInFirstMonth,
