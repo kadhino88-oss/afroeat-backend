@@ -714,7 +714,9 @@ const handleWebhook = async (req, res) => {
 
   try {
     switch (event.type) {
-      case 'checkout.session.completed': {
+      case 'checkout.session.completed':
+      // Les moyens de paiement différés ne sont confirmés qu'après l'événement async_payment_succeeded.
+      case 'checkout.session.async_payment_succeeded': {
         const session = event.data.object;
         const orderId = session.metadata?.orderId || session.client_reference_id;
 
@@ -727,6 +729,28 @@ const handleWebhook = async (req, res) => {
             console.error(`Webhook Checkout ignoré : validation commande impossible (${orderId}, ${session.id}).`);
           }
           await refundIfDuplicatePayment({ orderId, checkoutSession: session });
+        }
+
+        break;
+      }
+
+      case 'checkout.session.async_payment_failed': {
+        const session = event.data.object;
+        const orderId = session.metadata?.orderId || session.client_reference_id;
+
+        if (orderId && isValidObjectId(orderId)) {
+          // Une mise à jour tardive ne peut jamais dégrader une commande déjà payée/remboursée.
+          await Order.findOneAndUpdate(
+            {
+              _id: orderId,
+              stripeCheckoutSessionId: session.id,
+              paymentStatus: { $nin: ['Payé', 'Remboursé'] },
+            },
+            {
+              paymentStatus: 'Non payé',
+              lastPaymentError: 'Paiement différé Stripe échoué',
+            }
+          );
         }
 
         break;
