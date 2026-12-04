@@ -45,7 +45,7 @@ Points de réception (webhooks) de l'API réelle, à créer **sur le compte Afro
 
 | Point | Adresse | Secret (variable) | Événements clés |
 |---|---|---|---|
-| Paiements | `/api/payments/webhook` | `STRIPE_WEBHOOK_SECRET` | `checkout.session.completed`/`expired`, `payment_intent.succeeded`/`payment_failed`/`canceled`, `charge.refunded`, `refund.updated`/`failed`, `charge.dispute.created`/`updated`/`closed` |
+| Paiements | `/api/payments/webhook` | `STRIPE_WEBHOOK_SECRET` | `checkout.session.completed`/`expired`/`async_payment_succeeded`/`async_payment_failed`, `payment_intent.succeeded`/`payment_failed`/`canceled`, `charge.refunded`, `refund.updated`/`failed`, `charge.dispute.created`/`updated`/`closed` |
 | Comptes connectés | `/api/payments/webhook/connect` | `STRIPE_CONNECT_WEBHOOK_SECRET` | `account.updated` |
 
 Chaque point a **son propre secret** : ne jamais réutiliser celui de l'autre.
