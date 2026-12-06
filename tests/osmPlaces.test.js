@@ -60,9 +60,11 @@ test('catégories attendues par l\'appli', () => {
   assert.equal(toApi({ ...base, kind: 'restaurant' }).category, 'restaurant');
 });
 
-test('boutiques exotiques repérées comme africaines', () => {
+test('une étiquette vague exotic ne suffit pas ; un commerce afro explicite est reconnu', () => {
   const p = featureToPlace({ id: 'n5', properties: { shop: 'convenience', name: 'Exotic Food Market' }, geometry: { type: 'Point', coordinates: [6, 46] } });
-  assert.equal(p.isAfrican, true);
+  assert.equal(p.isAfrican, false);
+  const african = featureToPlace({ id: 'n6', properties: { shop: 'convenience', name: 'Afro Food Market' }, geometry: { type: 'Point', coordinates: [6, 46] } });
+  assert.equal(african.isAfrican, true);
 });
 
 test('le workflow d\'import accepte plusieurs régions et protège la base', () => {
@@ -79,7 +81,7 @@ test('le workflow d\'import accepte plusieurs régions et protège la base', () 
 
 test('détection africaine : bons positifs, pas de faux positifs courants', () => {
   const { AFRICAN_RE } = require('../utils/osmPlaces');
-  for (const t of ['Chez Awa sénégalais', 'Exotic Food Market', 'Afro Market', 'Mafé Express', "Cuisines d'Afrique", 'Gambia Corner']) {
+  for (const t of ['Chez Awa sénégalais', 'Inside Africa Market', 'Afro Market', 'Mafé Express', "Cuisines d'Afrique", 'Gambia Corner']) {
     assert.ok(AFRICAN_RE.test(t), t);
   }
   for (const t of ['Pizzeria Gambini', 'Trattoria Maurizio', 'Afrodite Taverna', "McDonald's", 'Coop Pronto']) {
@@ -122,20 +124,19 @@ test('faux africains écartés, vrais fast-foods africains conservés', () => {
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'PouletoGo', cuisine: 'chicken' })).isAfrican, false);
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Tacos Dakar', cuisine: 'tacos' })).isAfrican, true);
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Burger Africain', cuisine: 'burger' })).isAfrican, true);
-  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez Mama', cuisine: 'poulet braisé' })).isAfrican, true);
+  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez Mama', cuisine: 'poulet braisé' })).isAfrican, false);
+  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez Mama', cuisine: 'poulet braisé sénégalais' })).isAfrican, true);
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez la Famille', cuisine: 'pizza;french_tacos;tunisian' })).isAfrican, true);
 });
 
-test('fast-food halal (kebab, tacos, burger…) reconnu comme commerce nord-africain probable', () => {
+test('halal seul et restauration rapide générique ne prouvent pas une origine africaine', () => {
   const pt4 = (tags) => ({ id: 'node/12', properties: tags, geometry: { type: 'Point', coordinates: [6.1, 46.2] } });
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Kebab du Port', cuisine: 'kebab', 'diet:halal': 'yes' })).isAfrican, true);
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Chez Samir', cuisine: 'french_tacos;burger', 'diet:halal': 'only' })).isAfrican, true);
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Halal Burger House', cuisine: 'burger' })).isAfrican, true);
-  // sans signal halal : pas d'étiquette abusive
+  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Kebab du Port', cuisine: 'kebab', 'diet:halal': 'yes' })).isAfrican, false);
+  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Chez Samir', cuisine: 'french_tacos;burger', 'diet:halal': 'only' })).isAfrican, false);
+  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Halal Burger House', cuisine: 'burger' })).isAfrican, false);
   assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Burger Palace', cuisine: 'burger' })).isAfrican, false);
   assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'McDonald\'s', cuisine: 'burger' })).isAfrican, false);
-  // cuisine turque explicitement indiquée : exclue
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Istanbul Kebab', cuisine: 'turkish;kebab', 'diet:halal': 'yes' })).isAfrican, false);
+  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Kebab sénégalais', cuisine: 'senegalese;kebab', 'diet:halal': 'yes' })).isAfrican, true);
   // halal mais pas de la restauration rapide (boucherie, épicerie…) : inchangé
   assert.equal(featureToPlace(pt4({ shop: 'butcher', name: 'Boucherie Halal Centrale' })).isAfrican, false);
 });

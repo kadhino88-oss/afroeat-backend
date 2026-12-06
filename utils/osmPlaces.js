@@ -1,27 +1,11 @@
 'use strict';
 
-// Cuisines explicitement non africaines : si le lieu en déclare une (sans cuisine africaine),
-// un nom qui ressemble à un pays d'Afrique (ex. « Mali Pizza », « Wakara ») ne suffit pas.
+// Cuisines explicitement non africaines : un nom qui ressemble à un pays d'Afrique
+// (ex. « Mali Pizza ») ne suffit pas à inclure le lieu.
 const NON_AFRICAN_CUISINE_RE = /\b(japanese|thai|chinese|korean|vietnamese|indian|italian|turkish|greek|mexican|sushi|ramen|pizza_only)\b/i;
 const AFRICAN_CUISINE_RE = /afri|senegal|ivor|camerou|congol|nigeria|ghana|ethiop|eritre|somali|moroc|alger|tunis|egypt|couscous|tajine|mafe|yassa|attieke/i;
 
-// Restauration rapide halal (kebab, tacos, burger, sandwich, poulet…) : majoritairement tenue par des commerçants
-// nord-africains. OpenStreetMap n'indique pas l'origine du gérant : ce signal « halal + fast-food » sert de proxy.
-const FASTFOOD_WORDS_RE = /\b(kebabs?|kebaps?|d[oö]ner|shawarma|tacos|french[ _]tacos|burgers?|sandwich(?:es)?|chicken|poulet|grill|snack|wraps?|panini|kebab)\b/i;
-const TURKISH_RE = /turk|t[uü]rk/i;
-
-const isHalalFastFood = (tags) => {
-  const kind = String(tags.amenity || '');
-  if (kind !== 'fast_food' && kind !== 'restaurant') return false;
-  const halalTag = ['yes', 'only'].includes(String(tags['diet:halal'] || '').toLowerCase());
-  const halalName = /halal/i.test(tags.name || '');
-  if (!halalTag && !halalName) return false;
-  if (TURKISH_RE.test(String(tags.cuisine || ''))) return false;
-  return FASTFOOD_WORDS_RE.test(`${tags.cuisine || ''} ${tags.name || ''}`);
-};
-
 const isAfricanPlace = (tags) => {
-  if (isHalalFastFood(tags)) return true;
   const text = [tags.name, tags.cuisine, tags.brand, tags.operator, tags.description].join(' ');
   if (!AFRICAN_RE.test(text)) return false;
   const cuisine = String(tags.cuisine || '');
@@ -29,11 +13,11 @@ const isAfricanPlace = (tags) => {
   return true;
 };
 
-// Un lieu est « africain » si son nom, sa cuisine, sa marque ou sa description évoque l'Afrique
-// (pays, nationalités, plats typiques, boutiques « exotic / afro »).
+// L'origine africaine doit être explicite dans les informations du lieu. Un signal
+// halal, un nom générique ou une étiquette « exotic/tropical » ne suffit pas.
 const AFRICAN_RE = new RegExp(
   [
-    'afri', 'afro(?!d)', 'exotic', 'tropic', 'antill', 'cara[iï]b',
+    'afri', 'afro(?!d)',
     's[ée]n[ée]gal', 'ivoir', "cote d'?ivoire", 'c[oô]te d.?ivoire', 'camerou', 'congo', 'nigeria', 'ghana',
     '\\bmali\\b', 'malien', 'guin[ée]', '\\btogo\\b', 'b[ée]nin', 'burkina', '\\bgabon', 'tchad', 'niger\\b',
     'ethiop', '[ée]rythr', 'somali', 'kenya', 'ugand', 'tanzan', 'rwanda', 'burundi', 'angola',
@@ -43,7 +27,7 @@ const AFRICAN_RE = new RegExp(
     '[ée]quatorial', 'sao tom', 's[aã]o tom', 'seychell', 'maghreb', 'sahel', 'kabyl', 'berb[eè]re', 'touareg',
     'wolof', 'peul\\b', 'bambara', 'yoruba', 'igbo', 'hausa\\b', 'swahili', 'zulu', 'amhar', 'lingala', 'kinois', 'abidjan', 'dakar', 'douala', 'kinshasa', 'brazzaville', 'lagos', 'accra',
     'poulet dg', 'garba', 'placali', 'saka.?saka', 'pondu', 'liboke', 'chikwangue', 'ugali', 'nyama choma', 'braai', 'bunny chow', 'egusi', 'amala', '\\bakara\\b', 'waakye', 'kelewele', 'banku', 'peri.?peri', 'piri.?piri', 'shawarma africain',
-    'poulet\\s+brais', 'brais[ée]s?\\s+(poulet|poisson)', 'tchep', 'dibi', 'soya', 'd[eè]gu[eè]', 'tacos? afri', 'burgers? afri',
+    'brais[ée]s?\\s+(poulet|poisson)', 'tchep', 'dibi', 'soya', 'd[eè]gu[eè]', 'tacos? afri', 'burgers? afri',
     'yassa', 'maf[ée]', 'thi[eé]b', 'attieke', 'attiék', 'alloco', 'kedjenou', 'ndol[ée]', 'foufou', 'fufu', 'foutou',
     'injera', 'suya', 'jollof', 'couscous', 'tajine', 'tagine', 'bissap', 'gnamakoudji', 'kandia',
   ].join('|'),
@@ -112,4 +96,4 @@ const featureToPlace = (feature, region = '') => {
   };
 };
 
-module.exports = { isHalalFastFood, isAfricanPlace, featureToPlace, centroid, AFRICAN_RE, OTHER_SHOPS, GROCERY_SHOPS, SALON_SHOPS };
+module.exports = { isAfricanPlace, featureToPlace, centroid, AFRICAN_RE, OTHER_SHOPS, GROCERY_SHOPS, SALON_SHOPS };
