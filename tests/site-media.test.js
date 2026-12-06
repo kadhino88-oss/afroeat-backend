@@ -35,14 +35,15 @@ test('un lieu repris par un partenaire visible n’est plus listé en double', a
   const claimed = '6afc7762a255f5f626a5f4f6';
   Place.aggregate = async () => [
     { osmKey: 'curated/x', kind: 'restaurant', name: 'Doublon', location: { coordinates: [6.2, 46.2] }, distanceMeters: 10, claimedRestaurant: claimed },
-    { osmKey: 'n1', kind: 'restaurant', name: 'Autre', location: { coordinates: [6.2, 46.2] }, distanceMeters: 20 },
+    { osmKey: 'n1', kind: 'restaurant', name: 'Afro Autre', location: { coordinates: [6.2, 46.2] }, distanceMeters: 20 },
+    { osmKey: 'n2', kind: 'fast_food', name: 'Burger House', cuisine: 'burger', location: { coordinates: [6.2, 46.2] }, distanceMeters: 30 },
   ];
-  Place.countDocuments = async () => 2;
+  Place.countDocuments = async () => 3;
   Restaurant.find = () => ({ select: () => ({ lean: async () => [{ _id: claimed }] }) });
   try {
     const { findStoredPlaces } = require('../utils/placeSearch');
     const out = await findStoredPlaces({ kind: 'restaurants', lat: 46.2, lng: 6.2, radiusKm: 5 });
-    assert.deepEqual(out.items.map((i) => i.name), ['Autre']);
+    assert.deepEqual(out.items.map((i) => i.name), ['Afro Autre']);
     assert.equal(out.total, 1);
   } finally {
     Place.aggregate = origAgg; Place.countDocuments = origCount; Restaurant.find = origFind;

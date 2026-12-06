@@ -1,7 +1,7 @@
 'use strict';
 
 const Place = require('../models/Place');
-const { SALON_SHOPS } = require('./osmPlaces');
+const { SALON_SHOPS, isAfricanPlace } = require('./osmPlaces');
 const { cleanWebsite, cleanImageUrl } = require('./placeLinks');
 const DEFAULT_LIMIT = 1000;
 const MAX_LIMIT = 3000;
@@ -65,16 +65,24 @@ const findStoredPlaces = async ({ kind, lat, lng, radiusKm, limit, africanOnly =
       location: { $geoWithin: { $centerSphere: [[lng, lat], radiusKm / 6378.1] } },
     }),
   ]);
+  // L'ancien import marquait parfois « africain » uniquement parce qu'un fast-food
+  // était halal. Réévaluer les fiches avec les signaux explicites avant de les afficher.
+  const africanDocs = docs.filter((d) =>
+    d.claimedRestaurant || isAfricanPlace({ name: d.name, cuisine: d.cuisine })
+  );
   // Doublons : un lieu repris par un partenaire dont la fiche est visible n'est plus listé deux fois.
-  const claimedIds = docs.map((d) => d.claimedRestaurant).filter(Boolean);
+  const claimedIds = africanDocs.map((d) => d.claimedRestaurant).filter(Boolean);
   let hidden = new Set();
   if (claimedIds.length) {
     const Restaurant = require('../models/Restaurant');
     const active = await Restaurant.find({ _id: { $in: claimedIds }, isActive: true }).select('_id').lean();
     hidden = new Set(active.map((r) => String(r._id)));
   }
-  const visible = docs.filter((d) => !d.claimedRestaurant || !hidden.has(String(d.claimedRestaurant)));
-  return { items: visible.map(toApi), total: Math.max(0, total - (docs.length - visible.length)) };
+  const visible = africanDocs.filter((d) => !d.claimedRestaurant || !hidden.has(String(d.claimedRestaurant)));
+  return {
+    items: visible.map(toApi),
+    total: Math.max(0, total - (docs.length - visible.length)),
+  };
 };
 
 module.exports = { findStoredPlaces, toApi, clampLimit, DEFAULT_LIMIT, MAX_LIMIT };

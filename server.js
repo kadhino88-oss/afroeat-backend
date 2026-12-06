@@ -110,21 +110,6 @@ const corsOptions = {
   allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key'],
 };
 
-/**
- * =========================================================
- * WEBHOOK STRIPE — AVANT express.json()
- * =========================================================
- */
-if (process.env.STRIPE_SECRET_KEY) {
-  const { webhookRouter } = require('./routes/paymentRoutes');
-
-  app.use(
-    '/api/payments/webhook',
-    express.raw({ type: 'application/json' }),
-    webhookRouter
-  );
-}
-
 app.disable('x-powered-by');
 app.set('trust proxy', 1);
 
@@ -137,9 +122,6 @@ app.use(
     crossOriginEmbedderPolicy: false,
   })
 );
-
-app.use(express.json({ limit: '2mb' }));
-app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 /**
  * =========================================================
@@ -254,6 +236,28 @@ app.use((req, res, next) => {
   res.setHeader('X-Request-Id', req.requestId);
   next();
 });
+
+// Vercel sert l'application Express exportée depuis server.js. Assurer la
+// connexion ici garantit que les routes DB et Stripe ont Mongo prêt avant usage.
+app.use(require('./utils/mongoConnection').createMongoMiddleware());
+
+/**
+ * =========================================================
+ * WEBHOOK STRIPE — APRÈS MongoDB, MAIS AVANT express.json()
+ * =========================================================
+ */
+if (process.env.STRIPE_SECRET_KEY) {
+  const { webhookRouter } = require('./routes/paymentRoutes');
+
+  app.use(
+    '/api/payments/webhook',
+    express.raw({ type: 'application/json' }),
+    webhookRouter
+  );
+}
+
+app.use(express.json({ limit: '2mb' }));
+app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 // Surveillance : toute réponse 5xx est enregistrée (regroupée) et visible dans l'administration.
 app.use(require('./utils/errorTracker').captureServerErrors());
