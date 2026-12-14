@@ -138,12 +138,16 @@ test('halal et tropical ne sont pas des preuves : les offres africaines explicit
     { name: 'Afrodite Taverna' },
     { name: 'Salon Moderne', operator: 'Afro Holdings' },
     { name: 'Pizzeria de Dakar', cuisine: 'italian' },
+    { name: 'Nomades', cuisine: 'lebanese;moroccan' },
+    { name: 'Restaurant africain', cuisine: 'japanese' },
   ]) assert.equal(isAfricanPlace(tags), false, tags.name);
   for (const tags of [
     { name: 'Chez Ali', cuisine: 'moroccan', 'diet:halal': 'yes' },
     { name: 'Épicerie du Centre', products: 'produits congolais' },
     { name: 'Tissage Studio', description: 'Coiffures afro et tresses' },
     { name: 'O’Saveurs d’Afrique' },
+    { name: 'La Gazelle d’Or (Restaurant Érythréen)', cuisine: 'pizza' },
+    { name: 'Afrikana' },
   ]) assert.equal(isAfricanPlace(tags), true, tags.name);
 });
 
