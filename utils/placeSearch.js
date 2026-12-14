@@ -1,7 +1,7 @@
 'use strict';
 
 const Place = require('../models/Place');
-const { SALON_SHOPS, strictAfricanQuery } = require('./osmPlaces');
+const { SALON_SHOPS, strictAfricanQuery, hasStaleCuisineLabel } = require('./osmPlaces');
 const { cleanWebsite, cleanImageUrl } = require('./placeLinks');
 const DEFAULT_LIMIT = 1000;
 const MAX_LIMIT = 3000;
@@ -19,7 +19,7 @@ const toApi = (doc) => {
       ? 'african-grocery'
       : doc.kind === 'fast_food' && doc.isAfrican ? 'african-fast-food' : 'restaurant',
     name: doc.name,
-    cuisine: doc.cuisine || '',
+    cuisine: hasStaleCuisineLabel(doc) ? '' : (doc.cuisine || ''),
     address: doc.address || '',
     city: doc.city || '',
     phone: doc.phone || '',
