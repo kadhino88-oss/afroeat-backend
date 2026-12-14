@@ -60,9 +60,9 @@ test('catégories attendues par l\'appli', () => {
   assert.equal(toApi({ ...base, kind: 'restaurant' }).category, 'restaurant');
 });
 
-test('boutiques exotiques repérées comme africaines', () => {
+test('le mot exotique seul ne suffit pas', () => {
   const p = featureToPlace({ id: 'n5', properties: { shop: 'convenience', name: 'Exotic Food Market' }, geometry: { type: 'Point', coordinates: [6, 46] } });
-  assert.equal(p.isAfrican, true);
+  assert.equal(p.isAfrican, false);
 });
 
 test('le workflow d\'import accepte plusieurs régions et protège la base', () => {
@@ -79,10 +79,10 @@ test('le workflow d\'import accepte plusieurs régions et protège la base', () 
 
 test('détection africaine : bons positifs, pas de faux positifs courants', () => {
   const { AFRICAN_RE } = require('../utils/osmPlaces');
-  for (const t of ['Chez Awa sénégalais', 'Exotic Food Market', 'Afro Market', 'Mafé Express', "Cuisines d'Afrique", 'Gambia Corner']) {
+  for (const t of ['Chez Awa sénégalais', 'Afro Market', 'Mafé Express', "Cuisines d'Afrique", 'Gambia Corner']) {
     assert.ok(AFRICAN_RE.test(t), t);
   }
-  for (const t of ['Pizzeria Gambini', 'Trattoria Maurizio', 'Afrodite Taverna', "McDonald's", 'Coop Pronto']) {
+  for (const t of ['Exotic Food Market', 'Pizzeria Gambini', 'Trattoria Maurizio', 'Afrodite Taverna', "McDonald's", 'Coop Pronto']) {
     assert.ok(!AFRICAN_RE.test(t), t);
   }
 });
@@ -93,7 +93,7 @@ test('AFROEAT ne référence que des commerces africains par défaut', () => {
   const controller = fs.readFileSync(path.join(__dirname, '..', 'controllers', 'placeController.js'), 'utf8');
   const script = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'import-osm-places.js'), 'utf8');
   const wf = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'import-osm-places.yml'), 'utf8');
-  assert.match(controller, /const africanOnly = req\.query\.all !== '1'/);
+  assert.match(controller, /const africanOnly = true/);
   assert.match(script, /AFRICAN_ONLY \|\| 'true'/);
   assert.match(wf, /default: true/);
 });
@@ -122,20 +122,53 @@ test('faux africains écartés, vrais fast-foods africains conservés', () => {
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'PouletoGo', cuisine: 'chicken' })).isAfrican, false);
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Tacos Dakar', cuisine: 'tacos' })).isAfrican, true);
   assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Burger Africain', cuisine: 'burger' })).isAfrican, true);
-  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez Mama', cuisine: 'poulet braisé' })).isAfrican, true);
-  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez la Famille', cuisine: 'pizza;french_tacos;tunisian' })).isAfrican, true);
+  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez Mama', cuisine: 'poulet braisé' })).isAfrican, false);
+  assert.equal(featureToPlace(pt3({ amenity: 'fast_food', name: 'Chez la Famille', cuisine: 'pizza;french_tacos;tunisian' })).isAfrican, false);
 });
 
-test('fast-food halal (kebab, tacos, burger…) reconnu comme commerce nord-africain probable', () => {
-  const pt4 = (tags) => ({ id: 'node/12', properties: tags, geometry: { type: 'Point', coordinates: [6.1, 46.2] } });
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Kebab du Port', cuisine: 'kebab', 'diet:halal': 'yes' })).isAfrican, true);
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Chez Samir', cuisine: 'french_tacos;burger', 'diet:halal': 'only' })).isAfrican, true);
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Halal Burger House', cuisine: 'burger' })).isAfrican, true);
-  // sans signal halal : pas d'étiquette abusive
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Burger Palace', cuisine: 'burger' })).isAfrican, false);
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'McDonald\'s', cuisine: 'burger' })).isAfrican, false);
-  // cuisine turque explicitement indiquée : exclue
-  assert.equal(featureToPlace(pt4({ amenity: 'fast_food', name: 'Istanbul Kebab', cuisine: 'turkish;kebab', 'diet:halal': 'yes' })).isAfrican, false);
-  // halal mais pas de la restauration rapide (boucherie, épicerie…) : inchangé
-  assert.equal(featureToPlace(pt4({ shop: 'butcher', name: 'Boucherie Halal Centrale' })).isAfrican, false);
+test('halal et tropical ne sont pas des preuves : les offres africaines explicites le sont', () => {
+  const { isAfricanPlace } = require('../utils/osmPlaces');
+  for (const tags of [
+    { name: 'Kebab du Port', cuisine: 'kebab', 'diet:halal': 'yes' },
+    { name: 'Sushi Africa', cuisine: 'japanese' },
+    { name: 'Mali Pizza' },
+    { name: 'Boucherie Halal Centrale' },
+    { name: 'Tropical Market' },
+    { name: 'Épicerie des Antilles' },
+    { name: 'Afrodite Taverna' },
+    { name: 'Salon Moderne', operator: 'Afro Holdings' },
+    { name: 'Pizzeria de Dakar', cuisine: 'italian' },
+    { name: 'Nomades', cuisine: 'lebanese;moroccan' },
+    { name: 'Restaurant africain', cuisine: 'japanese' },
+  ]) assert.equal(isAfricanPlace(tags), false, tags.name);
+  for (const tags of [
+    { name: 'Chez Ali', cuisine: 'moroccan', 'diet:halal': 'yes' },
+    { name: 'Épicerie du Centre', products: 'produits congolais' },
+    { name: 'Tissage Studio', description: 'Coiffures afro et tresses' },
+    { name: 'O’Saveurs d’Afrique' },
+    { name: 'La Gazelle d’Or (Restaurant Érythréen)', cuisine: 'pizza' },
+    { name: 'Afrikana' },
+  ]) assert.equal(isAfricanPlace(tags), true, tags.name);
+});
+
+test('aucun pays africain n’est écarté du vocabulaire de détection', () => {
+  const { isAfricanPlace } = require('../utils/osmPlaces');
+  const countries = [
+    'Algeria','Egypt','Libya','Morocco','Sudan','Tunisia',
+    'Benin','Burkina Faso','Cabo Verde','Côte d’Ivoire','Gambia','Ghana','Guinea','Guinea-Bissau','Liberia','Mali','Mauritania','Niger','Nigeria','Senegal','Sierra Leone','Togo',
+    'Angola','Cameroon','Central African Republic','Chad','Congo','DR Congo','Equatorial Guinea','Gabon','São Tomé and Príncipe',
+    'Burundi','Comoros','Djibouti','Eritrea','Ethiopia','Kenya','Madagascar','Malawi','Mauritius','Mozambique','Rwanda','Seychelles','Somalia','South Sudan','Tanzania','Uganda','Zambia','Zimbabwe',
+    'Botswana','Eswatini','Lesotho','Namibia','South Africa',
+  ];
+  assert.equal(countries.length, 54);
+  for (const cuisine of countries) assert.equal(isAfricanPlace({ name: 'Table QA', cuisine }), true, cuisine);
+  for (const cuisine of ['sahraouie','tunisienne','marocaine','algérienne','libyenne','égyptienne','soudanaise','rwandaise','malgache','centrafricaine','ivoirienne','afrique_australe','érythréenne']) {
+    assert.equal(isAfricanPlace({ name:'Table QA', cuisine }), true, cuisine);
+  }
+});
+
+test('le filtre des anciennes fiches repose sur des preuves, pas sur l’ancien statut', () => {
+  const { strictAfricanQuery } = require('../utils/osmPlaces');
+  assert.deepEqual(strictAfricanQuery().$or.map(x=>Object.keys(x)[0]), ['name','cuisine','discoveryDescription','discoveryProducts']);
+  assert.equal('isAfrican' in strictAfricanQuery(), false);
 });

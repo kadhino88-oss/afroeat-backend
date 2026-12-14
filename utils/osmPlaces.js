@@ -1,54 +1,63 @@
 'use strict';
 
-// Cuisines explicitement non africaines : si le lieu en déclare une (sans cuisine africaine),
-// un nom qui ressemble à un pays d'Afrique (ex. « Mali Pizza », « Wakara ») ne suffit pas.
-const NON_AFRICAN_CUISINE_RE = /\b(japanese|thai|chinese|korean|vietnamese|indian|italian|turkish|greek|mexican|sushi|ramen|pizza_only)\b/i;
-const AFRICAN_CUISINE_RE = /afri|senegal|ivor|camerou|congol|nigeria|ghana|ethiop|eritre|somali|moroc|alger|tunis|egypt|couscous|tajine|mafe|yassa|attieke/i;
-
-// Restauration rapide halal (kebab, tacos, burger, sandwich, poulet…) : majoritairement tenue par des commerçants
-// nord-africains. OpenStreetMap n'indique pas l'origine du gérant : ce signal « halal + fast-food » sert de proxy.
-const FASTFOOD_WORDS_RE = /\b(kebabs?|kebaps?|d[oö]ner|shawarma|tacos|french[ _]tacos|burgers?|sandwich(?:es)?|chicken|poulet|grill|snack|wraps?|panini|kebab)\b/i;
-const TURKISH_RE = /turk|t[uü]rk/i;
-
-const isHalalFastFood = (tags) => {
-  const kind = String(tags.amenity || '');
-  if (kind !== 'fast_food' && kind !== 'restaurant') return false;
-  const halalTag = ['yes', 'only'].includes(String(tags['diet:halal'] || '').toLowerCase());
-  const halalName = /halal/i.test(tags.name || '');
-  if (!halalTag && !halalName) return false;
-  if (TURKISH_RE.test(String(tags.cuisine || ''))) return false;
-  return FASTFOOD_WORDS_RE.test(`${tags.cuisine || ''} ${tags.name || ''}`);
-};
-
-const isAfricanPlace = (tags) => {
-  if (isHalalFastFood(tags)) return true;
-  const text = [tags.name, tags.cuisine, tags.brand, tags.operator, tags.description].join(' ');
-  if (!AFRICAN_RE.test(text)) return false;
-  const cuisine = String(tags.cuisine || '');
-  if (NON_AFRICAN_CUISINE_RE.test(cuisine) && !AFRICAN_CUISINE_RE.test(cuisine)) return false;
-  return true;
-};
-
-// Un lieu est « africain » si son nom, sa cuisine, sa marque ou sa description évoque l'Afrique
-// (pays, nationalités, plats typiques, boutiques « exotic / afro »).
-const AFRICAN_RE = new RegExp(
-  [
-    'afri', 'afro(?!d)', 'exotic', 'tropic', 'antill', 'cara[iï]b',
-    's[ée]n[ée]gal', 'ivoir', "cote d'?ivoire", 'c[oô]te d.?ivoire', 'camerou', 'congo', 'nigeria', 'ghana',
-    '\\bmali\\b', 'malien', 'guin[ée]', '\\btogo\\b', 'b[ée]nin', 'burkina', '\\bgabon', 'tchad', 'niger\\b',
-    'ethiop', '[ée]rythr', 'somali', 'kenya', 'ugand', 'tanzan', 'rwanda', 'burundi', 'angola',
-    'mozambi', 'zambi', 'zimbab', 'madagas', 'mauritan', 'mauritius', 'sierra leone', 'liberia', 'gambia', 'gambie', 'cap.?vert', 'cabo verde',
-    'maroc', 'moroc', 'alg[ée]r', 'tunis', 'egypt', '[ée]gypt', 'liby', 'sudan', 'comor',
-    'afrique du sud', 'south africa', 'namibi', 'botswan', 'malawi', 'lesotho', 'eswatini', 'swazi', 'djibouti',
-    '[ée]quatorial', 'sao tom', 's[aã]o tom', 'seychell', 'maghreb', 'sahel', 'kabyl', 'berb[eè]re', 'touareg',
-    'wolof', 'peul\\b', 'bambara', 'yoruba', 'igbo', 'hausa\\b', 'swahili', 'zulu', 'amhar', 'lingala', 'kinois', 'abidjan', 'dakar', 'douala', 'kinshasa', 'brazzaville', 'lagos', 'accra',
-    'poulet dg', 'garba', 'placali', 'saka.?saka', 'pondu', 'liboke', 'chikwangue', 'ugali', 'nyama choma', 'braai', 'bunny chow', 'egusi', 'amala', '\\bakara\\b', 'waakye', 'kelewele', 'banku', 'peri.?peri', 'piri.?piri', 'shawarma africain',
-    'poulet\\s+brais', 'brais[ée]s?\\s+(poulet|poisson)', 'tchep', 'dibi', 'soya', 'd[eè]gu[eè]', 'tacos? afri', 'burgers? afri',
-    'yassa', 'maf[ée]', 'thi[eé]b', 'attieke', 'attiék', 'alloco', 'kedjenou', 'ndol[ée]', 'foufou', 'fufu', 'foutou',
-    'injera', 'suya', 'jollof', 'couscous', 'tajine', 'tagine', 'bissap', 'gnamakoudji', 'kandia',
-  ].join('|'),
-  'i'
+// Classify the establishment's offerings, not the owner's origin, language or religion.
+// One shared positive rule serves imports, live discovery and records previously imported.
+const COUNTRY_SIGNALS = [
+  // North (including the Sahrawi cultural area).
+  'maroc|morocc|alg[eé]r|tunis|[eé]gypt|liby|sudan|soudan|sahraw|sahraou|sahara[ _-]+occidental|western[ _-]+sahara',
+  // West.
+  'b[eé]nin|burkin|cap[ _-]*vert|cap[ _-]*verd|cape[ _-]+verd|cabo[ _-]+verd|ivoir|c[oô]te[ _-]+d[’\x27 _-]*ivoire|gambie|gambia|ghan|guin[eé]|guinea|lib[eé]ri|mali|mauritan|niger|nig[eé]ri|s[eé]n[eé]gal|sierra[ _-]+leon|togo|togolais',
+  // Central.
+  'angola|camerou|cameroon|centrafric|central[ _-]+afric|tchad|chad[ie]|chad|congo|gabon|[eé]quatoguine|s[aã]o[ _-]+tom|saotome',
+  // East and the Indian Ocean.
+  'burund|comor|djibout|[eé]rythr|eritre|[eé]thiop|kenya|madagas|malgach|malaw|mauritius|maurici|[iî]le[ _-]+maurice|mozambi|ougand|ugand|rwand|seychell|somal|sud[ _-]+soudan|south[ _-]+sudan|tanzan|zambi|zimbabw',
+  // South.
+  'botswan|eswatin|swazi|lesoth|namib|sud[ _-]+afric|south[ _-]+afric|afrique[ _-]+du[ _-]+sud',
+];
+const SPECIALTY_SIGNALS = [
+  'africain|african|afrique|africa|afrika|afro(?![\\p{L}])|maghr[eé]b|kabyl|berb[eè]r|amazigh|swahili|capeton',
+  'abidjan|dakar|kinshasa|brazzaville|douala|accra|lagos|addis[ _-]+abeba|antananarivo|casablanca|marrakech|tombouctou|bamako',
+  'poulet[ _-]+dg|garba|placali|pondu|libok[eé]|chikwangue|ugali|nyama[ _-]+choma|braai|bunny[ _-]+chow|egusi|waakye|kelewele|ban[kq]u|tchep|yassa|maf[eé]|thi[eé]b|atti[eé]k[eé]|alloco|kedjenou|ndol[eé]|foufou|fufu|foutou|injera|suya|jollof|couscous|tajine|tagine|bissap|gnamakoudji|doro[ _-]+wat|shakshouka|shakshuka|bobotie|piri[ _-]+piri|harira|koshari',
+];
+const AFRICAN_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...COUNTRY_SIGNALS, ...SPECIALTY_SIGNALS].join('|')})[\\p{L}]*(?![\\p{L}\\p{N}])`, 'iu');
+// Prevent loose matches such as “Afrodite” or “Mali Pizza” from making a non-African offer eligible.
+const NON_AFRICAN_CUISINE_RE = /(?<![\p{L}\p{N}])(?:japan|japon|thailand|thai|chinese|chinois|korean|vietnam|indian|indien|italian|italien|turkish|turque|greek|grecque|mexic|lebanes|libanais|caribbean|cara[iï]b|antill|sushi|ramen|pizza)[\p{L}]*(?![\p{L}\p{N}])/iu;
+const hasAfricanSignal = (value) => AFRICAN_RE.test(String(value || ''));
+// A generic/stale “pizza” tag should not override a clearly advertised African restaurant.
+// A distinct foreign cuisine tag still excludes the listing, even if the name sounds African.
+const AFRICAN_VENUE_RE = new RegExp(
+  String.raw`(?<![\p{L}\p{N}])(?:restaurant|cuisine|sp[eé]cialit[eé]s)[ _-]+` + AFRICAN_RE.source,
+  'iu'
 );
+const PIZZA_ONLY_RE = /^\s*pizza(?:_only)?\s*$/i;
+const PLACE_EVIDENCE_FIELDS = ['name', 'cuisine', 'discoveryDescription', 'discoveryProducts'];
+
+const hasStaleCuisineLabel = (tags) => PIZZA_ONLY_RE.test(String(tags.cuisine || '')) &&
+  AFRICAN_VENUE_RE.test(String(tags.name || ''));
+const isAfricanPlace = (tags) => {
+  const cuisine = String(tags.cuisine || '');
+  if (hasStaleCuisineLabel(tags)) return true;
+  if (NON_AFRICAN_CUISINE_RE.test(cuisine)) return false;
+  if (NON_AFRICAN_CUISINE_RE.test(String(tags.name || '')) && !hasAfricanSignal(cuisine)) return false;
+  return [tags.name, cuisine, tags.description, tags.products, tags.produce].some(hasAfricanSignal);
+};
+
+// Requalify legacy records from their evidence: the old boolean admitted halal fast food
+// and generic exotic shops, so it is deliberately not an admission criterion.
+const strictAfricanQuery = () => ({
+  $or: PLACE_EVIDENCE_FIELDS.map((field) => ({ [field]: { $regex: AFRICAN_RE.source, $options: 'i' } })),
+  $and: [
+    { $or: [
+      { cuisine: { $not: { $regex: NON_AFRICAN_CUISINE_RE.source, $options: 'i' } } },
+      { cuisine: { $regex: PIZZA_ONLY_RE.source, $options: 'i' }, name: { $regex: AFRICAN_VENUE_RE.source, $options: 'i' } },
+    ] },
+    { $or: [
+      { name: { $not: { $regex: NON_AFRICAN_CUISINE_RE.source, $options: 'i' } } },
+      { cuisine: { $regex: AFRICAN_RE.source, $options: 'i' } },
+      { cuisine: { $regex: PIZZA_ONLY_RE.source, $options: 'i' }, name: { $regex: AFRICAN_VENUE_RE.source, $options: 'i' } },
+    ] },
+  ],
+});
 
 const GROCERY_SHOPS = new Set(['supermarket', 'convenience', 'greengrocer', 'general', 'grocery', 'deli']);
 // Autres commerces africains, quelle que soit leur taille : mode, beauté, coiffure, boucherie, boulangerie...
@@ -93,7 +102,6 @@ const featureToPlace = (feature, region = '') => {
 
   const street = [tags['addr:housenumber'], tags['addr:street']].filter(Boolean).join(' ');
   const city = tags['addr:city'] || '';
-  const text = [tags.name, tags.cuisine, tags.brand, tags.operator, tags.description].join(' ');
 
   return {
     osmKey: idRaw,
@@ -101,6 +109,8 @@ const featureToPlace = (feature, region = '') => {
     name,
     subtype: tags.shop || '',
     cuisine: tags.cuisine || '',
+    discoveryDescription: String(tags.description || '').slice(0, 600),
+    discoveryProducts: [tags.products, tags.produce].filter(Boolean).join('; ').slice(0, 300),
     address: [street, tags['addr:postcode'], city].filter(Boolean).join(', '),
     city,
     phone: tags.phone || tags['contact:phone'] || '',
@@ -112,4 +122,4 @@ const featureToPlace = (feature, region = '') => {
   };
 };
 
-module.exports = { isHalalFastFood, isAfricanPlace, featureToPlace, centroid, AFRICAN_RE, OTHER_SHOPS, GROCERY_SHOPS, SALON_SHOPS };
+module.exports = { strictAfricanQuery, hasStaleCuisineLabel, isAfricanPlace, featureToPlace, centroid, AFRICAN_RE, OTHER_SHOPS, GROCERY_SHOPS, SALON_SHOPS };
