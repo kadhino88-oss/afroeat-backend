@@ -8,6 +8,8 @@ const placeSchema = new mongoose.Schema(
     subtype: { type: String, default: '' }, // valeur OSM « shop » (coiffure, mode...)
     name: { type: String, required: true, trim: true },
     cuisine: { type: String, default: '' },
+    discoveryDescription: { type: String, default: '', select: false },
+    discoveryProducts: { type: String, default: '', select: false },
     address: { type: String, default: '' },
     city: { type: String, default: '' },
     phone: { type: String, default: '' },

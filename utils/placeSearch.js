@@ -1,7 +1,7 @@
 'use strict';
 
 const Place = require('../models/Place');
-const { SALON_SHOPS } = require('./osmPlaces');
+const { SALON_SHOPS, strictAfricanQuery } = require('./osmPlaces');
 const { cleanWebsite, cleanImageUrl } = require('./placeLinks');
 const DEFAULT_LIMIT = 1000;
 const MAX_LIMIT = 3000;
@@ -45,7 +45,7 @@ const clampLimit = (value) => {
 const findStoredPlaces = async ({ kind, lat, lng, radiusKm, limit, africanOnly = false }) => {
   const kinds = kind === 'groceries' ? ['grocery', 'shop'] : ['restaurant', 'fast_food'];
   const max = clampLimit(limit);
-  const extra = africanOnly ? { isAfrican: true } : {};
+  const extra = africanOnly ? strictAfricanQuery() : {};
   const [docs, total] = await Promise.all([
     Place.aggregate([
     {
@@ -74,7 +74,7 @@ const findStoredPlaces = async ({ kind, lat, lng, radiusKm, limit, africanOnly =
     hidden = new Set(active.map((r) => String(r._id)));
   }
   const visible = docs.filter((d) => !d.claimedRestaurant || !hidden.has(String(d.claimedRestaurant)));
-  return { items: visible.map(toApi), total: Math.max(0, total - (docs.length - visible.length)) };
+  return { items: visible.map((doc) => toApi(africanOnly ? { ...doc, isAfrican: true } : doc)), total: Math.max(0, total - (docs.length - visible.length)) };
 };
 
 module.exports = { findStoredPlaces, toApi, clampLimit, DEFAULT_LIMIT, MAX_LIMIT };

@@ -126,8 +126,8 @@ const fetchOverpass = async (query) => {
   }
 };
 
-const findPlaces = async ({ kind, lat, lng, radiusKm }) => {
-  const key = `${kind}:${lat.toFixed(2)}:${lng.toFixed(2)}:${Math.ceil(radiusKm)}`;
+const findPlaces = async ({ kind, lat, lng, radiusKm, africanOnly = true }) => {
+  const key = `${kind}:${africanOnly}:${lat.toFixed(2)}:${lng.toFixed(2)}:${Math.ceil(radiusKm)}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.items;
 
@@ -141,7 +141,7 @@ const findPlaces = async ({ kind, lat, lng, radiusKm }) => {
   const seen = new Set();
   const items = (Array.isArray(data?.elements) ? data.elements : [])
     .map((el) => normalizeElement(el, kind, lat, lng))
-    .filter((p) => p && p.name && p.distanceKm <= radiusKm && !seen.has(p.id) && seen.add(p.id))
+    .filter((p) => p && p.name && (!africanOnly || p.isAfrican) && p.distanceKm <= radiusKm && !seen.has(p.id) && seen.add(p.id))
     .sort((a, b) => a.distanceKm - b.distanceKm)
     .slice(0, MAX_RESULTS);
 
