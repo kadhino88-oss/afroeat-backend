@@ -69,7 +69,7 @@ router.get('/me/referral', protect, allowRoles('client'), require('../controller
 router.get('/me/addresses', protect, allowRoles('client'), listAddresses);
 router.post('/me/addresses', protect, allowRoles('client'), createAddress);
 router.delete('/me/addresses/:id', protect, allowRoles('client'), deleteAddress);
-router.put('/me', protect, updateMe);
+router.put('/me', protect, createAccountRateLimiters().profileEmailChange, updateMe);
 router.put('/me/password', protect, changePassword);
 
 // Favoris du client

@@ -51,7 +51,17 @@ const createAccountRateLimiters = ({ isProduction = process.env.NODE_ENV === 'pr
     message: { success: false, code: 'CHALLENGE_LOCKED', message: 'Trop de codes erronés. Reconnecte-toi.' },
   });
 
+  const profileEmailChange = rateLimit({
+    ...base,
+    windowMs: 15 * 60 * 1000,
+    max: max(8, 50, 'profileEmailChange'),
+    skip: (req) => req.body?.email == null || !req.user,
+    keyGenerator: (req) => `profile-email:${hashKey(req.user._id || req.user.id)}`,
+    message: { success: false, message: 'Trop de tentatives. Réessaie plus tard.' },
+  });
+
   return {
+    profileEmailChange,
     register: [registerIp],
     forgotPassword: [forgotIp, forgotEmail],
     twoFactorChallenge,

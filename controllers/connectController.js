@@ -249,6 +249,7 @@ const createConnectDashboardLink = async (req, res) => {
 };
 
 const refreshConnectOnboarding = async (req, res) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
   try {
     const token = String(req.query?.token || '');
     const decoded = jwt.verify(token, getJwtSecret(), { issuer: 'afroeat-connect' });

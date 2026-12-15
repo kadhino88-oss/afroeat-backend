@@ -617,13 +617,32 @@ const updateMe = async (req, res) => {
           : user.pushToken,
     };
 
-    if (req.body?.email) {
-      const nextEmail = normalizeEmail(req.body.email);
+    const requestedEmail = req.body?.email;
+    if (requestedEmail != null && typeof requestedEmail !== 'string') {
+      return res.status(400).json({ success: false, message: "L'adresse email est invalide." });
+    }
+    const nextEmail = normalizeEmail(requestedEmail);
+    if (nextEmail && nextEmail !== normalizeEmail(user.email)) {
 
       if (!isValidEmail(nextEmail)) {
         return res.status(400).json({
           success: false,
           message: "L'adresse email est invalide.",
+        });
+      }
+
+      const currentPassword = req.body?.currentPassword;
+      if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 256) {
+        return res.status(403).json({
+          success: false, code: 'EMAIL_REAUTH_REQUIRED',
+          message: 'Confirme ton mot de passe actuel pour modifier ton adresse email.',
+        });
+      }
+      const credentials = await User.findById(user._id).select('+password');
+      if (!credentials || !(await credentials.matchPassword(currentPassword))) {
+        return res.status(403).json({
+          success: false, code: 'EMAIL_REAUTH_REQUIRED',
+          message: 'Confirme ton mot de passe actuel pour modifier ton adresse email.',
         });
       }
 
@@ -640,6 +659,9 @@ const updateMe = async (req, res) => {
       }
 
       safeUpdates.email = nextEmail;
+      // An outstanding reset link sent to the previous mailbox must not survive.
+      safeUpdates.passwordResetTokenHash = '';
+      safeUpdates.passwordResetExpires = null;
     }
 
     const updatedUser = await User.findByIdAndUpdate(user._id, safeUpdates, {
@@ -669,7 +691,8 @@ const getDrivers = async (req, res) => {
       });
     }
 
-    const search = normalizeString(req.query?.search);
+    const search = normalizeString(req.query?.search).slice(0, 100);
+    const isAdmin = req.user.role === 'admin';
     const status = normalizeDriverStatusFilter(req.query?.status);
     const sort = normalizeDriverSort(req.query?.sort);
     const page = normalizePositiveInteger(req.query?.page, 1);
@@ -697,8 +720,7 @@ const getDrivers = async (req, res) => {
       const safeSearchRegex = new RegExp(escapeRegex(search), 'i');
       filter.$or = [
         { name: safeSearchRegex },
-        { email: safeSearchRegex },
-        { phone: safeSearchRegex },
+        ...(isAdmin ? [{ email: safeSearchRegex }, { phone: safeSearchRegex }] : []),
       ];
     }
 
@@ -712,7 +734,9 @@ const getDrivers = async (req, res) => {
 
     const [drivers, total] = await Promise.all([
       User.find(filter)
-        .select('_id name email role phone accountStatus isIdentityVerified isWorkAuthorized isAvailable createdAt')
+        .select(isAdmin
+          ? '_id name email role phone accountStatus isIdentityVerified isWorkAuthorized isAvailable createdAt'
+          : '_id name')
         .sort(sortOption)
         .skip(skip)
         .limit(limit),
@@ -725,7 +749,9 @@ const getDrivers = async (req, res) => {
       total,
       page,
       pages: Math.max(Math.ceil(total / limit), 1),
-      drivers: drivers.map(formatDriver),
+      drivers: drivers.map((driver) => isAdmin ? formatDriver(driver) : {
+        _id: driver._id, id: driver._id, name: driver.name || '',
+      }),
     });
   } catch (error) {
     return res.status(500).json({

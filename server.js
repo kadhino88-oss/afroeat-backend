@@ -256,7 +256,8 @@ app.use((req, res, next) => {
 });
 
 // Surveillance : toute réponse 5xx est enregistrée (regroupée) et visible dans l'administration.
-app.use(require('./utils/errorTracker').captureServerErrors());
+const { captureServerErrors, normalizePath } = require('./utils/errorTracker');
+app.use(captureServerErrors());
 
 app.use((req, res, next) => {
   if (isShuttingDown) {
@@ -278,7 +279,7 @@ app.use((req, res, next) => {
 
     if (!isProduction) {
       console.log(
-        `[${new Date().toISOString()}] ${req.method} ${req.originalUrl} ${res.statusCode} ${ms}ms (${req.requestId})`
+        `[${new Date().toISOString()}] ${req.method} ${normalizePath(req.originalUrl)} ${res.statusCode} ${ms}ms (${req.requestId})`
       );
     }
   });
@@ -377,8 +378,8 @@ app.use((err, req, res, next) => {
   console.error('EXPRESS ERROR =>', {
     requestId: req?.requestId,
     method: req?.method,
-    url: req?.originalUrl,
-    message: err?.message,
+    url: normalizePath(req?.originalUrl),
+    errorType: err?.name,
     ...(isProduction ? {} : { stack: err?.stack }),
   });
 

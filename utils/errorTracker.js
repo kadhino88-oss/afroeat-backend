@@ -8,9 +8,19 @@ const clip = (value, max) => String(value == null ? '' : value).slice(0, max);
 const normalizePath = (raw) =>
   clip(raw, 300)
     .split('?')[0]
+    .replace(/(\/invite)\/[^/]+(?=\/|$)/gi, '$1/:token')
     .replace(/[a-f0-9]{24}/gi, ':id')
     .replace(/\/\d+(?=\/|$)/g, '/:n')
     .replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, '/:token');
+
+// Telemetry must not retain known credential formats or contact addresses.
+const redactTelemetry = (value) => String(value ?? '')
+  .replace(/\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|redis(?:s)?):\/\/[^\s"'<>]+/gi, '[redacted-uri]')
+  .replace(/\bBearer\s+[A-Za-z0-9_.~+/=-]+/gi, 'Bearer [redacted]')
+  .replace(/\b(?:sk_(?:live|test)_|rk_(?:live|test)_|whsec_)[A-Za-z0-9_-]+/g, '[redacted]')
+  .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
+  .replace(/\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b/gi, '[redacted]')
+  .replace(/\b((?:token|secret|password|api[_-]?key)\s*=\s*)[^\s&,;]+/gi, '$1[redacted]');
 
 const firstStackLine = (stack) => {
   const line = String(stack || '').split('\n').find((l) => /at\s|@/.test(l)) || '';
@@ -26,12 +36,13 @@ const buildFingerprint = ({ source, message, path, stack }) =>
 const toEvent = (input = {}) => {
   const source = input.source === 'web' ? 'web' : 'api';
   const path = normalizePath(input.path);
-  const message = clip(input.message || 'Erreur inconnue', 500);
+  const message = clip(redactTelemetry(input.message || 'Erreur inconnue'), 500);
+  const stack = redactTelemetry(input.stack);
   return {
-    fingerprint: buildFingerprint({ source, message, path, stack: input.stack }),
+    fingerprint: buildFingerprint({ source, message, path, stack }),
     source,
     message,
-    stack: clip(input.stack, 4000),
+    stack: clip(stack, 4000),
     method: clip(input.method, 10).toUpperCase(),
     path,
     status: Number(input.status) || 0,
@@ -95,4 +106,4 @@ const captureServerErrors = (options = {}) => (req, res, next) => {
   next();
 };
 
-module.exports = { recordError, captureServerErrors, toEvent, normalizePath, buildFingerprint };
+module.exports = { recordError, captureServerErrors, toEvent, normalizePath, buildFingerprint, redactTelemetry };
