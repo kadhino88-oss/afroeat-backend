@@ -1,7 +1,7 @@
 'use strict';
 
 // Suppression de compte (droit à l'effacement, nLPD / RGPD) et export des données.
-// Les commandes sont conservées (obligation comptable) mais détachées de toute identité.
+// Ce chemin désactive le compte et purge le profil ; il ne modifie pas l’historique des commandes.
 
 const ACTIVE_ORDER_STATUSES = ['En attente', 'Confirmée', 'En préparation', 'En livraison'];
 const DELETABLE_ROLES = ['client', 'restaurant', 'livreur'];
@@ -14,6 +14,7 @@ const buildAnonymizedFields = (userId, randomPassword, now = new Date()) => ({
   email: `deleted-${userId}@deleted.afroeat.invalid`,
   phone: '',
   address: '',
+  savedAddresses: [],
   profileImage: '',
   pushToken: '',
   password: randomPassword,
@@ -31,10 +32,10 @@ const accountDeletionPageHtml = (supportEmail = 'support@afroeat.app') => `<!doc
 </head><body>
 <h1>Supprimer mon compte AFROEAT</h1>
 <p>Vous pouvez supprimer votre compte directement dans l'application : <strong>Profil → Confidentialité → Supprimer mon compte</strong>. Votre mot de passe est demandé pour confirmer.</p>
-<p>Ce qui est supprimé : votre nom, e-mail, téléphone, adresses, photo, jeton de notification, cartes enregistrées et pièces justificatives.</p>
-<p>Ce qui est conservé : les commandes passées, sans lien avec votre identité, pendant la durée légale de conservation comptable.</p>
+<p>La suppression désactive votre compte, efface notamment les adresses enregistrées dans votre profil et supprime vos pièces justificatives. Contactez l’assistance pour toute question sur vos moyens de paiement enregistrés.</p>
+<p>Certaines données des commandes passées peuvent être conservées pour l’assistance ou pour répondre aux obligations applicables.</p>
 <p>Une commande en cours doit être terminée ou annulée avant la suppression.</p>
-<p>Impossible d'accéder à l'application ? Écrivez-nous depuis l'adresse du compte à <a href="mailto:${supportEmail}">${supportEmail}</a> : nous traitons la demande sous 30 jours.</p>
+<p>Impossible d'accéder à l'application ? Écrivez-nous depuis l'adresse du compte à <a href="mailto:${supportEmail}">${supportEmail}</a> pour demander la suppression.</p>
 </body></html>`;
 
 module.exports = { ACTIVE_ORDER_STATUSES, DELETABLE_ROLES, canDeleteRole, buildAnonymizedFields, accountDeletionPageHtml };
