@@ -1,4 +1,5 @@
 const express = require('express');
+const { isLiveCommerceOpen } = require('../utils/runtimeEnvironment');
 
 const router = express.Router();
 
@@ -24,6 +25,11 @@ const { allowRoles } = require('../middleware/roleMiddleware');
 router.get('/', getRestaurants);
 
 router.get('/nearby', getNearbyRestaurants);
+
+// The global commerce switch is separate from opening hours and does not authorize an individual order.
+router.get('/commerce-status', (_req, res) =>
+  res.set('Cache-Control', 'no-store').status(200).json({ marketplaceCommerceEnabled: isLiveCommerceOpen() })
+);
 
 router.get(
   '/my',
