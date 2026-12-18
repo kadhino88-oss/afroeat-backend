@@ -3,11 +3,29 @@
 const mongoose = require('mongoose');
 const app = require('../server');
 const { assertDatabaseEnvironment } = require('../utils/databaseEnvironment');
+const { createMongoReadiness } = require('../utils/mongoReadiness');
 
 const MONGO_URI = String(process.env.MONGO_URI || '').trim();
 const DEPLOY_ENVIRONMENT = String(process.env.AFROEAT_DEPLOY_ENV || '').trim();
 const EXPECTED_DATABASE_NAME = String(process.env.AFROEAT_MONGO_DB_NAME || '').trim();
-let connecting = null;
+const ensureMongoReadiness = createMongoReadiness({
+  getState: () => mongoose.connection.readyState,
+  connect: () => {
+    if (!MONGO_URI) throw new Error('MONGO_URI manquant');
+    return mongoose.connect(MONGO_URI, {
+      // Les index sont créés explicitement avec `npm run db:sync-indexes`.
+      autoIndex: false,
+      maxPoolSize: 5,
+      serverSelectionTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+    });
+  },
+  verify: () => assertDatabaseEnvironment({
+    deployEnvironment: DEPLOY_ENVIRONMENT,
+    expectedDatabaseName: EXPECTED_DATABASE_NAME,
+    actualDatabaseName: mongoose.connection?.name,
+  }),
+});
 
 const ensureDatabase = async () => {
   const jwtSecret = String(process.env.JWT_SECRET || '').trim();
@@ -16,39 +34,7 @@ const ensureDatabase = async () => {
     throw new Error('JWT_SECRET manquant, trop faible ou encore défini sur une valeur de remplacement');
   }
 
-  const verifyDatabase = () =>
-    assertDatabaseEnvironment({
-      deployEnvironment: DEPLOY_ENVIRONMENT,
-      expectedDatabaseName: EXPECTED_DATABASE_NAME,
-      actualDatabaseName: mongoose.connection?.name,
-    });
-
-  if (mongoose.connection.readyState === 1) {
-    verifyDatabase();
-    return;
-  }
-
-  if (!MONGO_URI) {
-    throw new Error('MONGO_URI manquant');
-  }
-
-  if (!connecting) {
-    connecting = mongoose
-      .connect(MONGO_URI, {
-        // Les index sont créés explicitement avec `npm run db:sync-indexes`.
-        autoIndex: false,
-        maxPoolSize: 5,
-        serverSelectionTimeoutMS: 10000,
-        socketTimeoutMS: 45000,
-      })
-      .catch((error) => {
-        connecting = null;
-        throw error;
-      });
-  }
-
-  await connecting;
-  verifyDatabase();
+  await ensureMongoReadiness();
 };
 
 module.exports = async (req, res) => {
