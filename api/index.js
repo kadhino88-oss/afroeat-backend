@@ -107,7 +107,7 @@ async function verifyStripeSandbox(res) {
   } catch { res.status(503).json({ready:false,reason:'stripe_probe_unavailable'}); }
 }
 
-// Temporary release QA: fixed, clearly fictitious French Express accounts only.
+// Temporary release QA: a single clearly fictitious French direct-charge merchant.
 async function provisionTestPartners(res) {
   let step = 'verify';
   const call = async (path, params, idem) => {
@@ -135,7 +135,7 @@ async function provisionTestPartners(res) {
     }
     return data;
   };
-  const fixture = 'afroeat-qa-20261214-eur';
+  const fixture = 'afroeat-qa-20261214-direct-eur';
   res.setHeader('Cache-Control','no-store');
   try {
     const [balance, platform] = await Promise.all([call('v1/balance'),call('v1/account')]);
@@ -146,20 +146,21 @@ async function provisionTestPartners(res) {
     const existing = await call('v2/core/accounts');
     if (existing.has_more || existing.next_page_url) return res.status(409).json({ready:false,reason:'partner_list_not_complete'});
     const out = [];
-    for (const role of ['restaurant','courier']) {
+    for (const role of ['restaurant']) {
       const matches = existing.data.filter(a => a.metadata?.qa_fixture === fixture && a.metadata?.qa_role === role);
       if (matches.length > 1) throw new Error('duplicate_fixture');
       let account = matches[0];
       step='create_'+role;
       if (!account) account = await call('v2/core/accounts',{
         display_name:'AfroEat QA '+role+' (TEST UNIQUEMENT)', contact_email:'afroeat-qa-'+role+'@example.com',
-        identity:{country:'fr'}, dashboard:'express',
-        defaults:{responsibilities:{fees_collector:'application',losses_collector:'application'}},
-        configuration:{recipient:{capabilities:{stripe_balance:{stripe_transfers:{requested:true}}}}},
-        metadata:{qa_fixture:fixture,qa_role:role,platform:'afroeat'}, include:['identity','configuration.recipient','requirements'],
+        identity:{country:'fr'}, dashboard:'full',
+        defaults:{responsibilities:{fees_collector:'stripe',losses_collector:'stripe'}},
+        configuration:{merchant:{capabilities:{card_payments:{requested:true}}}},
+        metadata:{qa_fixture:fixture,qa_role:role,platform:'afroeat'}, include:['identity','configuration.merchant','requirements','defaults'],
       },fixture+'-v2-'+role);
-      const config=account.configuration?.recipient;
-      out.push({role, created:Boolean(account.id?.startsWith('acct_')),express:account.dashboard==='express',country:account.identity?.country || null,transfers:config?.capabilities?.stripe_balance?.stripe_transfers?.status || null,requirementsDue:account.requirements?.entries?.length ?? null});
+      else account = await call('v2/core/accounts/'+account.id+'?include[]=identity&include[]=configuration.merchant&include[]=requirements&include[]=defaults');
+      const config=account.configuration?.merchant;
+      out.push({role, created:Boolean(account.id?.startsWith('acct_')),dashboard:account.dashboard,fees:account.defaults?.responsibilities?.fees_collector,losses:account.defaults?.responsibilities?.losses_collector,country:account.identity?.country || null,cardPayments:config?.capabilities?.card_payments?.status || null,requirementsDue:account.requirements?.entries?.length ?? null});
     }
     return res.status(200).json({mode:'test', accounts:out});
   } catch (e) {
@@ -205,7 +206,7 @@ module.exports = async (req, res) => {
   }
 
   if (pathname === '/qa-stripe-partners') {
-    if (req.method !== 'POST' || Date.now() > Date.parse('2026-12-14T15:30:00Z')) return res.status(404).end();
+    if (req.method !== 'POST' || Date.now() > Date.parse('2026-12-14T17:00:00Z')) return res.status(404).end();
     return provisionTestPartners(res);
   }
   if (pathname === '/qa-stripe-readiness') {
