@@ -7,6 +7,7 @@ process.env.JWT_SECRET = 'x'.repeat(48);
 process.env.MONGO_URI = process.env.MONGO_URI || 'mongodb://127.0.0.1:1/afroeat_unit';
 delete process.env.HEALTH_DETAILS_TOKEN;
 
+const mongoose = require('mongoose');
 const app = require('../server');
 const Restaurant = require('../models/Restaurant');
 const { publicBase } = require('../controllers/imageController');
@@ -36,6 +37,39 @@ test('GET /health garde la readiness sans nom ni hôte de base', async () => {
     assert.equal('name' in body.database, false);
     assert.equal('host' in body.database, false);
   });
+});
+
+const withMongoState = async (state, run) => {
+  const connection = mongoose.connection;
+  const initial = Object.getOwnPropertyDescriptor(connection, 'readyState');
+  Object.defineProperty(connection, 'readyState', { configurable: true, get: () => state });
+  try {
+    return await run();
+  } finally {
+    if (initial) Object.defineProperty(connection, 'readyState', initial);
+    else delete connection.readyState;
+  }
+};
+
+test('GET /health indique une erreur applicative quand MongoDB est indisponible', async () => {
+  await withMongoState(0, () => withServer(async (base) => {
+    const response = await fetch(`${base}/health`);
+    const body = await response.json();
+    assert.equal(response.status, 503);
+    assert.equal(body.success, false);
+    assert.equal(body.database.connected, false);
+    assert.notEqual(body.message, 'Afroeat API OK');
+  }));
+});
+
+test('GET /health confirme la disponibilité quand MongoDB est connecté', async () => {
+  await withMongoState(1, () => withServer(async (base) => {
+    const response = await fetch(`${base}/health`);
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.success, true);
+    assert.equal(body.database.connected, true);
+  }));
 });
 
 test('GET /health expose le nom de base seulement avec le bon jeton dédié', async () => {
