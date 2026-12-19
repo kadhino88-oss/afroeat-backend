@@ -305,14 +305,15 @@ const hasHealthDetailsAccess = (req) => {
 
 app.get('/health', (req, res) => {
   const readyState = mongoose.connection.readyState;
+  const connected = readyState === 1;
   const mongoState = getMongoStateLabel(readyState);
   const databaseDetails = hasHealthDetailsAccess(req)
     ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null }
     : {};
 
-  return res.status(readyState === 1 ? 200 : 503).json({
-    success: true,
-    message: 'Afroeat API OK',
+  return res.status(connected ? 200 : 503).json({
+    success: connected,
+    message: connected ? 'Afroeat API OK' : 'Afroeat API indisponible',
     environment: NODE_ENV,
     uptimeSeconds: Math.floor(process.uptime()),
     startedAt: new Date(serverStartedAt).toISOString(),
@@ -326,7 +327,7 @@ app.get('/health', (req, res) => {
     database: {
       stateCode: readyState,
       stateLabel: mongoState,
-      connected: readyState === 1,
+      connected,
       ...databaseDetails,
     },
     features: {
