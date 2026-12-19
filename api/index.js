@@ -151,12 +151,12 @@ async function provisionTestPartners(res) {
       let account = matches[0];
       step='create_'+role;
       if (!account) account = await call('accounts',{
-        type:'express', country:'FR', email:'afroeat-qa-'+role+'@example.com',
+        'controller[stripe_dashboard][type]':'express','controller[fees][payer]':'application','controller[losses][payments]':'application', country:'FR', email:'afroeat-qa-'+role+'@example.com',
         'business_profile[name]':'AfroEat QA '+role+' (TEST UNIQUEMENT)',
         'business_profile[url]':'https://afroeat-app.vercel.app/',
         'capabilities[transfers][requested]':'true','metadata[qa_fixture]':fixture,'metadata[qa_role]':role,'metadata[platform]':'afroeat',
-      },fixture+'-'+role);
-      out.push({role, express:account.type==='express', country:account.country, transfers:account.capabilities?.transfers || 'not_requested', payoutsEnabled:account.payouts_enabled===true, detailsSubmitted:account.details_submitted===true});
+      },fixture+'-controller-'+role);
+      out.push({role, express:account.controller?.stripe_dashboard?.type==='express', country:account.country, transfers:account.capabilities?.transfers || 'not_requested', payoutsEnabled:account.payouts_enabled===true, detailsSubmitted:account.details_submitted===true});
     }
     return res.status(200).json({mode:'test', accounts:out});
   } catch (e) {
