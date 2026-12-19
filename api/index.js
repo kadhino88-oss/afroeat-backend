@@ -9,6 +9,7 @@ const MONGO_URI = String(process.env.MONGO_URI || '').trim();
 const DEPLOY_ENVIRONMENT = String(process.env.AFROEAT_DEPLOY_ENV || '').trim();
 const EXPECTED_DATABASE_NAME = 'afroeat_test';
 const previewToken = Buffer.from(String(process.env.AFROEAT_QA_TOKEN || ''));
+const initialStripeTestKey = String(process.env.STRIPE_SECRET_KEY || '');
 const stripeTest = /^(sk|rk)_test_[A-Za-z0-9]+$/.test(String(process.env.STRIPE_SECRET_KEY || ''));
 let connecting = null;
 
@@ -60,6 +61,52 @@ const ensureDatabase = async () => {
   verifyDatabase();
 };
 
+
+async function verifyStripeSandbox(res) {
+  const key = initialStripeTestKey;
+  if (!/^(?:sk|rk)_test_[A-Za-z0-9]+$/.test(key)) {
+    res.status(503).json({ready:false, reason:'test_key_required'});
+    return;
+  }
+  const read = async (path) => {
+    const r = await fetch('https://api.stripe.com/v1/' + path, {
+      headers: {Authorization:'Bearer '+key}, redirect:'error', signal:AbortSignal.timeout(6000),
+    });
+    return r.ok ? {data:await r.json()} : {status:r.status};
+  };
+  try {
+    const balance = await read('balance');
+    if (balance.data?.livemode !== false) {
+      res.status(503).json({ready:false, reason:'stripe_test_mode_not_confirmed', status:balance.status || null});
+      return;
+    }
+    const [account, partners, endpoints] = await Promise.all([
+      read('account'), read('accounts?limit=100'), read('webhook_endpoints?limit=100'),
+    ]);
+    const provider = account.data;
+    const identity = [provider?.business_profile?.name, provider?.settings?.dashboard?.display_name]
+      .filter(Boolean).join(' ').toLowerCase();
+    const rows = partners.data?.data;
+    const webhooks = endpoints.data?.data;
+    const finance = (w) => w.enabled_events?.some((event) => event === 'payment_intent.succeeded' || event === '*');
+    const connect = (w) => w.enabled_events?.some((event) => event === 'account.updated' || event === '*');
+    const base = 'https://afroeat-api-test.vercel.app/api/payments/webhook';
+    res.setHeader('Cache-Control','no-store');
+    res.status(200).json({
+      mode:'test',
+      projectIdentity: /afro[\s-]*eat/.test(identity) ? 'afroeat' : /sweltr/.test(identity) ? 'sweltr' : 'unconfirmed',
+      partnersReadable:Array.isArray(rows), partnerCount:Array.isArray(rows)?rows.length:null,
+      partnersTransferReady:Array.isArray(rows)?rows.filter(x=>x.capabilities?.transfers==='active').length:null,
+      partnerListTruncated:partners.data?.has_more ?? null,
+      webhooksReadable:Array.isArray(webhooks),
+      paymentWebhookActive:Array.isArray(webhooks)?webhooks.some(w=>w.livemode===false&&w.status==='enabled'&&w.url===base&&finance(w)):null,
+      connectWebhookActive:Array.isArray(webhooks)?webhooks.some(w=>w.livemode===false&&w.status==='enabled'&&w.url===base+'/connect'&&connect(w)):null,
+      paymentWebhookSecretConfigured:Boolean(process.env.STRIPE_WEBHOOK_SECRET),
+      connectWebhookSecretConfigured:Boolean(process.env.STRIPE_CONNECT_WEBHOOK_SECRET),
+    });
+  } catch { res.status(503).json({ready:false,reason:'stripe_probe_unavailable'}); }
+}
+
 module.exports = async (req, res) => {
   const isHealthCheck = String(req.url || '').split('?')[0] === '/health';
 
@@ -70,7 +117,7 @@ module.exports = async (req, res) => {
     return;
   }
   const pathname = String(req.url || '').split('?')[0];
-  if (!['/health','/qa-fixtures'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
+  if (!['/health','/qa-fixtures','/qa-stripe-readiness'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
     res.statusCode = 404;
     res.end();
     return;
@@ -96,6 +143,10 @@ module.exports = async (req, res) => {
     return;
   }
 
+  if (pathname === '/qa-stripe-readiness') {
+    if (req.method !== 'GET') return res.status(404).end();
+    return verifyStripeSandbox(res);
+  }
   if (!app) {
     delete process.env.RESEND_API_KEY;
     delete process.env.CRON_SECRET;
