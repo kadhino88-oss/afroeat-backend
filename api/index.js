@@ -161,7 +161,12 @@ async function provisionTestPartners(res, action='provision') {
         configuration:{merchant:{capabilities:{card_payments:{requested:true}}}},
         metadata:{qa_fixture:fixture,qa_role:role,platform:'afroeat'}, include:['identity','configuration.merchant','requirements','defaults'],
       },fixture+'-v2-'+role);
-      else account = await call('v2/core/accounts/'+account.id+'?include[]=identity&include[]=configuration.merchant&include[]=requirements&include[]=defaults');
+      else {
+        step='retrieve_test_restaurant';
+        if (!/^acct_[A-Za-z0-9]+$/.test(account.id)) throw new Error('invalid_account_id');
+        account = await call('v2/core/accounts/'+account.id+'?include[0]=identity&include[1]=configuration.merchant&include[2]=requirements&include[3]=defaults');
+        if (account.metadata?.qa_fixture!==fixture || account.metadata?.qa_role!==role) throw new Error('fixture_mismatch');
+      }
       const config=account.configuration?.merchant;
       if (action==='onboard') {
         step='test_onboarding_link';
