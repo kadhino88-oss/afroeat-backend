@@ -1,12 +1,15 @@
 // Point d'entrée serverless (Vercel). Réutilise l'application Express existante
 // et garde une connexion MongoDB en cache entre les invocations.
 const mongoose = require('mongoose');
-const app = require('../server');
+const { timingSafeEqual } = require('node:crypto');
+let app;
 const { assertDatabaseEnvironment } = require('../utils/databaseEnvironment');
 
 const MONGO_URI = String(process.env.MONGO_URI || '').trim();
 const DEPLOY_ENVIRONMENT = String(process.env.AFROEAT_DEPLOY_ENV || '').trim();
-const EXPECTED_DATABASE_NAME = String(process.env.AFROEAT_MONGO_DB_NAME || '').trim();
+const EXPECTED_DATABASE_NAME = 'afroeat_test';
+const previewToken = Buffer.from(String(process.env.AFROEAT_QA_TOKEN || ''));
+const stripeTest = /^(sk|rk)_test_[A-Za-z0-9]+$/.test(String(process.env.STRIPE_SECRET_KEY || ''));
 let connecting = null;
 
 const ensureDatabase = async () => {
@@ -17,11 +20,12 @@ const ensureDatabase = async () => {
   }
 
   const verifyDatabase = () =>
-    assertDatabaseEnvironment({
+    (mongoose.connection?.name !== EXPECTED_DATABASE_NAME
+      ? (() => { throw new Error('Base de test non vérifiée'); })() : assertDatabaseEnvironment({
       deployEnvironment: DEPLOY_ENVIRONMENT,
       expectedDatabaseName: EXPECTED_DATABASE_NAME,
       actualDatabaseName: mongoose.connection?.name,
-    });
+    }));
 
   if (mongoose.connection.readyState === 1) {
     verifyDatabase();
@@ -36,25 +40,43 @@ const ensureDatabase = async () => {
     connecting = mongoose
       .connect(MONGO_URI, {
         // Les index sont créés explicitement avec `npm run db:sync-indexes`.
+        dbName: EXPECTED_DATABASE_NAME,
         autoIndex: false,
         maxPoolSize: 5,
         serverSelectionTimeoutMS: 10000,
         socketTimeoutMS: 45000,
       })
-      .catch((error) => {
+      .finally(() => {
+        // Ne conserver que la tentative en cours : une connexion qui tombe
+        // après un succès doit déclencher une nouvelle tentative.
         connecting = null;
-        throw error;
       });
   }
 
   await connecting;
+  if (mongoose.connection.readyState !== 1) {
+    throw new Error('La connexion MongoDB n’est pas prête.');
+  }
   verifyDatabase();
 };
 
 module.exports = async (req, res) => {
   const isHealthCheck = String(req.url || '').split('?')[0] === '/health';
 
+  const supplied = Buffer.from(String(req.headers['x-afroeat-qa-token'] || ''));
+  if (process.env.VERCEL_ENV !== 'preview' || previewToken.length < 32 || supplied.length !== previewToken.length || !timingSafeEqual(supplied, previewToken)) {
+    res.statusCode = 404;
+    res.end();
+    return;
+  }
+  const pathname = String(req.url || '').split('?')[0];
+  if (!['/health'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
+    res.statusCode = 404;
+    res.end();
+    return;
+  }
   try {
+    if (!stripeTest || DEPLOY_ENVIRONMENT === 'production' || process.env.AFROEAT_ENV !== 'staging') throw new Error('Configuration de test non vérifiée');
     await ensureDatabase();
   } catch (error) {
     console.error('MongoDB indisponible =>', error?.message);
@@ -74,5 +96,14 @@ module.exports = async (req, res) => {
     return;
   }
 
+  if (!app) {
+    delete process.env.RESEND_API_KEY;
+    delete process.env.CRON_SECRET;
+    process.env.STRIPE_CONNECT_PAYOUTS_ENABLED = 'false';
+    process.env.STRIPE_SECRET_KEY = '';
+    process.env.HEALTH_DETAILS_TOKEN = previewToken.toString();
+    app = require('../server');
+  }
+  req.headers['x-health-token'] = previewToken.toString();
   return app(req, res);
 };

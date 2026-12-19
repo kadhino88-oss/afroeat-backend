@@ -34,7 +34,8 @@ const DELIVERY_VISIBLE_STATUSES = [
   'Livrée',
 ];
 
-const DELIVERY_ACTIVE_STATUSES = ['En préparation', 'En livraison'];
+// Ordre de priorité pour la mission courante : une course déjà partie passe en premier.
+const DELIVERY_ACTIVE_STATUSES = ['En livraison', 'En préparation', 'Confirmée'];
 
 const DRIVER_ALLOWED_STATUS_UPDATES = ['En livraison', 'Livrée'];
 
@@ -292,23 +293,14 @@ const ensureDriverAccount = async (userId, options = {}) => {
   return driver;
 };
 
-const findDriverCurrentOrder = async (driverId) => {
-  const currentOrder =
-    (await populateOrder(
-      Order.findOne({
-        deliveryPerson: driverId,
-        status: 'En livraison',
-      }).sort({ updatedAt: -1, createdAt: -1 })
-    )) ||
-    (await populateOrder(
-      Order.findOne({
-        deliveryPerson: driverId,
-        status: 'En préparation',
-      }).sort({ updatedAt: -1, createdAt: -1 })
-    )) ||
-    null;
-
-  return currentOrder;
+const findDriverCurrentOrder = async (driverId, { withDetails = true } = {}) => {
+  for (const status of DELIVERY_ACTIVE_STATUSES) {
+    const query = Order.findOne({ deliveryPerson: driverId, status })
+      .sort({ updatedAt: -1, createdAt: -1 });
+    const order = await (withDetails ? populateOrder(query) : query);
+    if (order) return order;
+  }
+  return null;
 };
 
 const validateCoordinates = (lat, lng) => {
@@ -628,10 +620,7 @@ const updateMyLocation = async (req, res) => {
         deliveryPerson: driver._id,
       });
     } else {
-      targetOrder = await Order.findOne({
-        deliveryPerson: driver._id,
-        status: { $in: DELIVERY_ACTIVE_STATUSES },
-      }).sort({ updatedAt: -1, createdAt: -1 });
+      targetOrder = await findDriverCurrentOrder(driver._id, { withDetails: false });
     }
 
     if (targetOrder) {

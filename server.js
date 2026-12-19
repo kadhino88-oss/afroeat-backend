@@ -19,6 +19,7 @@ const EXPECTED_DATABASE_NAME = String(process.env.AFROEAT_MONGO_DB_NAME || '').t
 const MONGO_URI = String(process.env.MONGO_URI || '').trim();
 const isVercelRuntime = process.env.VERCEL === '1';
 const { assertDatabaseEnvironment } = require('./utils/databaseEnvironment');
+const { isStagingSandbox } = require('./utils/runtimeEnvironment');
 
 const isProduction = NODE_ENV === 'production';
 const serverStartedAt = Date.now();
@@ -296,16 +297,18 @@ app.get('/', (req, res) => {
 
 // Détails de la base (nom/hôte) : réservés à qui présente HEALTH_DETAILS_TOKEN (ex. script e2e).
 const hasHealthDetailsAccess = (req) => {
-  const expected = String(process.env.HEALTH_DETAILS_TOKEN || '');
-  const provided = String(req.get('x-health-token') || '');
+  const expected = Buffer.from(String(process.env.HEALTH_DETAILS_TOKEN || ''));
+  const provided = Buffer.from(String(req.get('x-health-token') || ''));
   if (expected.length < 16 || provided.length !== expected.length) return false;
-  return require('node:crypto').timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
+  return require('node:crypto').timingSafeEqual(provided, expected);
 };
 
 app.get('/health', (req, res) => {
   const readyState = mongoose.connection.readyState;
   const mongoState = getMongoStateLabel(readyState);
-  const databaseDetails = hasHealthDetailsAccess(req)
+  res.set('Cache-Control', 'private, no-store');
+  const hasDetails = hasHealthDetailsAccess(req);
+  const databaseDetails = hasDetails
     ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null }
     : {};
 
@@ -330,6 +333,12 @@ app.get('/health', (req, res) => {
     },
     features: {
       stripe: Boolean(process.env.STRIPE_SECRET_KEY),
+      // This attests runtime configuration, not an authenticated Stripe transaction.
+      // Unknown, live, and disconnected are never asserted as a safe test target.
+      ...(hasDetails && readyState === 1 && mongoose.connection?.name === 'afroeat_test' &&
+        isStagingSandbox() && /^(sk|rk)_test_[A-Za-z0-9]+$/.test(process.env.STRIPE_SECRET_KEY || '')
+        ? { stripeTestConfiguration: true }
+        : {}),
     },
   });
 });

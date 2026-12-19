@@ -12,14 +12,8 @@
       "destination": "/api/index"
     }
   ],
-  "crons": [
-    {
-      "path": "/api/payments/connect/retry-payouts",
-      "schedule": "0 2 * * *"
-    },
-    {
-      "path": "/api/payments/ledger/reconcile-daily",
-      "schedule": "0 3 * * *"
-    }
-  ]
+  "git": {
+    "deploymentEnabled": false
+  },
+  "buildCommand": "node --check api/index.js"
 }
