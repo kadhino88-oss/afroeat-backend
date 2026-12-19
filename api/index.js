@@ -107,6 +107,37 @@ async function verifyStripeSandbox(res) {
   } catch { res.status(503).json({ready:false,reason:'stripe_probe_unavailable'}); }
 }
 
+// Temporary release QA: fixed, clearly fictitious French Express accounts only.
+async function provisionTestPartners(res) {
+  const stripe = require('stripe')(initialStripeTestKey,{timeout:6500,maxNetworkRetries:0});
+  const fixture = 'afroeat-qa-20261214-eur';
+  res.setHeader('Cache-Control','no-store');
+  try {
+    const [balance, platform] = await Promise.all([stripe.balance.retrieve(),stripe.accounts.retrieve()]);
+    if (balance.livemode !== false || platform.id !== 'acct_1UUOnM2FmEO4VuXj') {
+      return res.status(503).json({ready:false, reason:'sandbox_identity_mismatch'});
+    }
+    const existing = await stripe.accounts.list({limit:100});
+    if (existing.has_more) return res.status(409).json({ready:false,reason:'partner_list_not_complete'});
+    const out = [];
+    for (const role of ['restaurant','courier']) {
+      const matches = existing.data.filter(a => a.metadata?.qa_fixture === fixture && a.metadata?.qa_role === role);
+      if (matches.length > 1) throw new Error('duplicate_fixture');
+      let account = matches[0];
+      if (!account) account = await stripe.accounts.create({
+        type:'express', country:'FR', email:'afroeat-qa-'+role+'@example.com',
+        business_profile:{name:'AfroEat QA '+role+' (TEST UNIQUEMENT)',url:'https://afroeat-app.vercel.app/'},
+        capabilities:{transfers:{requested:true}}, metadata:{qa_fixture:fixture,qa_role:role,platform:'afroeat'},
+      },{idempotencyKey:fixture+'-'+role});
+      out.push({role, express:account.type==='express', country:account.country, transfers:account.capabilities?.transfers || 'not_requested', payoutsEnabled:account.payouts_enabled===true, detailsSubmitted:account.details_submitted===true});
+    }
+    return res.status(200).json({mode:'test', accounts:out});
+  } catch (e) {
+    const safe = typeof e?.code==='string' && /^[a-z_]{1,64}$/.test(e.code) ? e.code : 'stripe_request_failed';
+    return res.status(503).json({ready:false,reason:safe});
+  }
+}
+
 module.exports = async (req, res) => {
   const isHealthCheck = String(req.url || '').split('?')[0] === '/health';
 
@@ -117,7 +148,7 @@ module.exports = async (req, res) => {
     return;
   }
   const pathname = String(req.url || '').split('?')[0];
-  if (!['/health','/qa-fixtures','/qa-stripe-readiness'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
+  if (!['/health','/qa-fixtures','/qa-stripe-readiness','/qa-stripe-partners'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
     res.statusCode = 404;
     res.end();
     return;
@@ -143,6 +174,10 @@ module.exports = async (req, res) => {
     return;
   }
 
+  if (pathname === '/qa-stripe-partners') {
+    if (req.method !== 'POST' || Date.now() > Date.parse('2026-12-14T15:30:00Z')) return res.status(404).end();
+    return provisionTestPartners(res);
+  }
   if (pathname === '/qa-stripe-readiness') {
     if (req.method !== 'GET') return res.status(404).end();
     return verifyStripeSandbox(res);
