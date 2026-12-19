@@ -108,16 +108,18 @@ async function verifyStripeSandbox(res) {
 }
 
 // Temporary release QA: a single clearly fictitious French direct-charge merchant.
-async function provisionTestPartners(res) {
+async function provisionTestPartners(res, action='provision') {
   let step = 'verify';
-  const call = async (path, params, idem) => {
+  const call = async (path, params, idem, connectedId) => {
     const headers = {Authorization:'Bearer '+initialStripeTestKey,'Stripe-Version':'2026-11-18.endive'};
+    const form = params && path.startsWith('v1/');
+    if (connectedId) headers['Stripe-Account'] = connectedId;
     if (params) {
-      headers['Content-Type'] = 'application/json';
+      headers['Content-Type'] = form?'application/x-www-form-urlencoded':'application/json';
       headers['Idempotency-Key'] = idem;
     }
     const response = await fetch('https://api.stripe.com/'+path,{
-      headers,method:params?'POST':'GET',body:params?JSON.stringify(params):undefined,
+      headers,method:params?'POST':'GET',body:params?(form?new URLSearchParams(params):JSON.stringify(params)):undefined,
       redirect:'error', signal:AbortSignal.timeout(6000),
     });
     const data=await response.json();
@@ -151,6 +153,7 @@ async function provisionTestPartners(res) {
       if (matches.length > 1) throw new Error('duplicate_fixture');
       let account = matches[0];
       step='create_'+role;
+      if (!account && action!=='provision') return res.status(409).json({ready:false,reason:'test_fixture_required'});
       if (!account) account = await call('v2/core/accounts',{
         display_name:'AfroEat QA '+role+' (TEST UNIQUEMENT)', contact_email:'afroeat-qa-'+role+'@example.com',
         identity:{country:'fr'}, dashboard:'full',
@@ -160,6 +163,30 @@ async function provisionTestPartners(res) {
       },fixture+'-v2-'+role);
       else account = await call('v2/core/accounts/'+account.id+'?include[]=identity&include[]=configuration.merchant&include[]=requirements&include[]=defaults');
       const config=account.configuration?.merchant;
+      if (action==='onboard') {
+        step='test_onboarding_link';
+        const target='https://afroeat-api-test.vercel.app/health';
+        const link=await call('v2/core/account_links',{account:account.id,use_case:{type:'account_onboarding',account_onboarding:{refresh_url:target,return_url:target}}},fixture+'-onboarding-'+Math.floor(Date.now()/60000));
+        if (new URL(link.url).origin!=='https://connect.stripe.com') throw new Error('invalid_host');
+        return res.status(200).json({mode:'test',url:link.url,expiresAt:link.expires_at});
+      }
+      if (action==='charge') {
+        if (config?.capabilities?.card_payments?.status !== 'active') return res.status(409).json({ready:false,reason:'test_merchant_onboarding_incomplete'});
+        step='assert_test_merchant';
+        const merchantBalance=await call('v1/balance',null,null,account.id);
+        if (merchantBalance.livemode!==false || account.defaults?.responsibilities?.fees_collector!=='stripe' || account.defaults?.responsibilities?.losses_collector!=='stripe') return res.status(503).json({ready:false,reason:'test_merchant_not_confirmed'});
+        step='test_charge';
+        const pi=await call('v1/payment_intents',{amount:'2450',currency:'eur',payment_method:'pm_card_visa','payment_method_types[]':'card',confirm:'true',application_fee_amount:'100','metadata[qa_fixture]':fixture},fixture+'-charge-v1',account.id);
+        if(pi.livemode!==false||pi.status!=='succeeded'||pi.application_fee_amount!==100) return res.status(409).json({ready:false,reason:'test_charge_not_verified'});
+        const charge=await call('v1/charges/'+pi.latest_charge,null,null,account.id);
+        if(!charge?.application_fee) return res.status(409).json({ready:false,reason:'fee_not_yet_available',chargedMinor:pi.amount});
+        const fee=await call('v1/application_fees/'+charge.application_fee);
+        if(fee.livemode!==false||fee.amount!==100||fee.account!==account.id) return res.status(409).json({ready:false,reason:'test_fee_not_verified'});
+        step='test_refund';
+        const refund=await call('v1/refunds',{payment_intent:pi.id,refund_application_fee:'true'},fixture+'-refund-v1',account.id);
+        const feeAfter=await call('v1/application_fees/'+charge.application_fee);
+        return res.status(200).json({mode:'test',chargedMinor:pi.amount,commissionMinor:fee.amount,currency:fee.currency,restaurantChargeVerified:true,refundStatus:refund.status,refundMinor:refund.amount,commissionRefundedMinor:feeAfter.amount_refunded});
+      }
       out.push({role, created:Boolean(account.id?.startsWith('acct_')),dashboard:account.dashboard,fees:account.defaults?.responsibilities?.fees_collector,losses:account.defaults?.responsibilities?.losses_collector,country:account.identity?.country || null,cardPayments:config?.capabilities?.card_payments?.status || null,requirementsDue:account.requirements?.entries?.length ?? null});
     }
     return res.status(200).json({mode:'test', accounts:out});
@@ -179,7 +206,7 @@ module.exports = async (req, res) => {
     return;
   }
   const pathname = String(req.url || '').split('?')[0];
-  if (!['/health','/qa-fixtures','/qa-stripe-readiness','/qa-stripe-partners'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
+  if (!['/health','/qa-fixtures','/qa-stripe-readiness','/qa-stripe-partners','/qa-stripe-direct-onboard','/qa-stripe-direct-charge'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
     res.statusCode = 404;
     res.end();
     return;
@@ -205,9 +232,9 @@ module.exports = async (req, res) => {
     return;
   }
 
-  if (pathname === '/qa-stripe-partners') {
+  if (['/qa-stripe-partners','/qa-stripe-direct-onboard','/qa-stripe-direct-charge'].includes(pathname)) {
     if (req.method !== 'POST' || Date.now() > Date.parse('2026-12-14T17:00:00Z')) return res.status(404).end();
-    return provisionTestPartners(res);
+    return provisionTestPartners(res, pathname.endsWith('-onboard') ? 'onboard' : pathname.endsWith('-charge') ? 'charge' : 'provision');
   }
   if (pathname === '/qa-stripe-readiness') {
     if (req.method !== 'GET') return res.status(404).end();
