@@ -129,6 +129,7 @@ async function provisionTestPartners(res) {
       const message = String(data.error?.message || '');
       failure.inactiveConnect = /signed up for Connect|enable Connect|platform profile|platform.*not.*enabled/i.test(message);
       failure.countryRestriction = /cross.border|different country|not supported in|cannot create.*country/i.test(message);
+      failure.notes = ['limit','account responsibilities','country','recipient','dashboard','stripe_transfers','profile','enable','organic','sandbox'].filter(part=>message.toLowerCase().includes(part));
       failure.legacyRestriction = /legacy|Accounts v2|account type.*not supported/i.test(message);
       throw failure;
     }
@@ -142,7 +143,7 @@ async function provisionTestPartners(res) {
       return res.status(503).json({ready:false, reason:'sandbox_identity_mismatch'});
     }
     step='list';
-    const existing = await call('v2/core/accounts?limit=100');
+    const existing = await call('v2/core/accounts');
     if (existing.has_more || existing.next_page_url) return res.status(409).json({ready:false,reason:'partner_list_not_complete'});
     const out = [];
     for (const role of ['restaurant','courier']) {
@@ -163,7 +164,7 @@ async function provisionTestPartners(res) {
     return res.status(200).json({mode:'test', accounts:out});
   } catch (e) {
     const safe = typeof e?.code==='string' && /^[a-z_]{1,64}$/.test(e.code) ? e.code : 'stripe_request_failed';
-    return res.status(503).json({ready:false,reason:safe,step,providerStatus:e?.providerStatus||null,category:/^[a-z_]{1,64}$/.test(e?.category||'')?e.category:null,param:/^[a-z_\[\]]{1,64}$/.test(e?.param||'')?e.param:null,inactiveConnect:!!e?.inactiveConnect,countryRestriction:!!e?.countryRestriction,legacyRestriction:!!e?.legacyRestriction});
+    return res.status(503).json({ready:false,reason:safe,step,providerStatus:e?.providerStatus||null,category:/^[a-z_]{1,64}$/.test(e?.category||'')?e.category:null,param:/^[a-z_\[\]]{1,64}$/.test(e?.param||'')?e.param:null,inactiveConnect:!!e?.inactiveConnect,countryRestriction:!!e?.countryRestriction,legacyRestriction:!!e?.legacyRestriction,notes:e?.notes||[]});
   }
 }
 
