@@ -70,7 +70,7 @@ module.exports = async (req, res) => {
     return;
   }
   const pathname = String(req.url || '').split('?')[0];
-  if (!['/health'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
+  if (!['/health','/qa-fixtures'].includes(pathname) && !/^\/api\/(orders|admin\/orders|delivery)(\/|$)/.test(pathname)) {
     res.statusCode = 404;
     res.end();
     return;
@@ -104,6 +104,7 @@ module.exports = async (req, res) => {
     process.env.HEALTH_DETAILS_TOKEN = previewToken.toString();
     app = require('../server');
   }
+  if (pathname === '/qa-fixtures') return require('../utils/qaFixtures')(req,res,previewToken.toString());
   req.headers['x-health-token'] = previewToken.toString();
   return app(req, res);
 };
