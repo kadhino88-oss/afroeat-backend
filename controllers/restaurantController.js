@@ -3,6 +3,8 @@ const { normalizeOpeningHours } = require('../utils/openingHours');
 const { geocodeAddress, normalizeCountry } = require('../utils/partnerRestaurant');
 
 const Restaurant = require('../models/Restaurant');
+const { respondWithInternalError } = require('../utils/internalErrorResponse');
+
 const User = require('../models/User');
 const Order = require('../models/Order');
 const MenuItem = require('../models/MenuItem');
@@ -484,11 +486,7 @@ const getRestaurants = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('GET RESTAURANTS ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Impossible de charger les restaurants.',
-    });
+    return respondWithInternalError(req, res, { scope: 'GET RESTAURANTS ERROR =>', error, message: 'Impossible de charger les restaurants.' });
   }
 };
 
@@ -596,11 +594,7 @@ const getNearbyRestaurants = async (req, res) => {
       maxDistance,
     });
   } catch (error) {
-    console.error('GET NEARBY RESTAURANTS ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Impossible de charger les restaurants à proximité.',
-    });
+    return respondWithInternalError(req, res, { scope: 'GET NEARBY RESTAURANTS ERROR =>', error, message: 'Impossible de charger les restaurants à proximité.' });
   }
 };
 
@@ -619,8 +613,7 @@ const getMyRestaurant = async (req, res) => {
     }
     return res.status(200).json({ success: true, restaurant, restaurants: items, count: items.length });
   } catch (error) {
-    console.error('GET MY RESTAURANT ERROR =>', error);
-    return res.status(500).json({ success: false, message: error.message || 'Impossible de charger le restaurant.' });
+    return respondWithInternalError(req, res, { scope: 'GET MY RESTAURANT ERROR =>', error, message: 'Impossible de charger le restaurant.' });
   }
 };
 
@@ -640,8 +633,7 @@ const getRestaurantById = async (req, res) => {
     const menus = embedded || await getMenuDocumentsForRestaurant(String(raw._id));
     return res.status(200).json({ success: true, restaurant: toPublicRestaurant(raw, menus) });
   } catch (error) {
-    console.error('GET RESTAURANT BY ID ERROR =>', error);
-    return res.status(500).json({ success: false, message: error.message || 'Impossible de charger ce restaurant.' });
+    return respondWithInternalError(req, res, { scope: 'GET RESTAURANT BY ID ERROR =>', error, message: 'Impossible de charger ce restaurant.' });
   }
 };
 
@@ -730,8 +722,7 @@ const deleteRestaurant = async (req, res) => {
     await Restaurant.findByIdAndDelete(id);
     return res.status(200).json({ success: true, message: 'Restaurant supprimé avec succès.' });
   } catch (error) {
-    console.error('DELETE RESTAURANT ERROR =>', error);
-    return res.status(500).json({ success: false, message: error.message || 'Impossible de supprimer le restaurant.' });
+    return respondWithInternalError(req, res, { scope: 'DELETE RESTAURANT ERROR =>', error, message: 'Impossible de supprimer le restaurant.' });
   }
 };
 

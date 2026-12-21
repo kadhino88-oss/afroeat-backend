@@ -6,6 +6,9 @@ const { sendPushToUser } = require('../utils/pushNotifications');
 const { evaluateDeliveryPayment } = require('../utils/orderGuards');
 const { createDeliveredOrderTransfers } = require('../utils/marketplacePayouts');
 const { sanitizeOrderForViewer } = require('../utils/orderResponseSanitizer');
+
+const { respondWithInternalError } = require('../utils/internalErrorResponse');
+
 const { evaluateCourierAvailabilityChange, evaluateCourierAssignmentEligibility } = require('../utils/courierAssignmentEligibility');
 const {
   availableOrderFilter,
@@ -385,11 +388,7 @@ const getMyDeliveryProfile = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('DELIVERY PROFILE ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY PROFILE ERROR =>', error });
   }
 };
 
@@ -435,11 +434,7 @@ const getAssignedDeliveryOrders = async (req, res) => {
       orders: mappedOrders,
     });
   } catch (error) {
-    console.error('DELIVERY ASSIGNED ORDERS ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY ASSIGNED ORDERS ERROR =>', error });
   }
 };
 
@@ -461,11 +456,7 @@ const getCurrentDeliveryOrder = async (req, res) => {
       order: order ? buildOrderLiveMeta(order) : null,
     });
   } catch (error) {
-    console.error('DELIVERY CURRENT ORDER ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY CURRENT ORDER ERROR =>', error });
   }
 };
 
@@ -508,11 +499,7 @@ const getDeliveryOrderById = async (req, res) => {
       order: buildOrderLiveMeta(order),
     });
   } catch (error) {
-    console.error('DELIVERY ORDER BY ID ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY ORDER BY ID ERROR =>', error });
   }
 };
 
@@ -564,11 +551,7 @@ const updateMyAvailability = async (req, res) => {
       profile: buildDriverProfileResponse(driver),
     });
   } catch (error) {
-    console.error('DELIVERY AVAILABILITY ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY AVAILABILITY ERROR =>', error });
   }
 };
 
@@ -660,11 +643,7 @@ const updateMyLocation = async (req, res) => {
       profile: buildDriverProfileResponse(driver),
     });
   } catch (error) {
-    console.error('DELIVERY LOCATION UPDATE ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY LOCATION UPDATE ERROR =>', error });
   }
 };
 
@@ -788,11 +767,7 @@ const updateDeliveryMissionStatus = async (req, res) => {
       order: buildOrderLiveMeta(populatedOrder),
     });
   } catch (error) {
-    console.error('DELIVERY STATUS UPDATE ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY STATUS UPDATE ERROR =>', error });
   }
 };
 
@@ -847,11 +822,7 @@ const getDeliveryOverview = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('DELIVERY OVERVIEW ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY OVERVIEW ERROR =>', error });
   }
 };
 
@@ -898,11 +869,7 @@ const getMyDeliveryEarnings = async (req, res) => {
       earnings: items,
     });
   } catch (error) {
-    console.error('DELIVERY EARNINGS ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY EARNINGS ERROR =>', error });
   }
 };
 
@@ -954,11 +921,7 @@ const getMyDeliveryStats = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error('DELIVERY STATS ERROR =>', error);
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur.',
-    });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY STATS ERROR =>', error });
   }
 };
 
@@ -1004,8 +967,7 @@ const getAvailableDeliveryOrders = async (req, res) => {
 
     return res.status(200).json({ success: true, count: offers.length, orders: offers });
   } catch (error) {
-    console.error('DELIVERY AVAILABLE ORDERS ERROR =>', error);
-    return res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY AVAILABLE ORDERS ERROR =>', error });
   }
 };
 
@@ -1071,8 +1033,7 @@ const acceptDeliveryOrder = async (req, res) => {
       order: buildOrderLiveMeta(populated),
     });
   } catch (error) {
-    console.error('DELIVERY ACCEPT ORDER ERROR =>', error);
-    return res.status(500).json({ success: false, message: 'Erreur serveur.' });
+    return respondWithInternalError(req, res, { scope: 'DELIVERY ACCEPT ORDER ERROR =>', error });
   }
 };
 

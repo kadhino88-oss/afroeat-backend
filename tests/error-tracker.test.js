@@ -52,3 +52,32 @@ test('une réponse 5xx est enregistrée avec son message, pas une 4xx', async ()
   assert.equal(writes[0].$set.lastUserRole, 'client');
   assert.deepEqual(writes[0].$inc, { count: 1 });
 });
+
+test('la télémétrie ne conserve pas les coordonnées ni valeurs confidentielles dans le chemin', () => {
+  const contact = 'recipient@example.com';
+  const root = '/api/profile/';
+  assert.equal(normalizePath(root + contact + '#details'), root + ':redacted');
+  assert.equal(normalizePath(root + encodeURIComponent(contact)), root + ':redacted');
+  assert.equal(normalizePath(root + encodeURIComponent(encodeURIComponent(contact))), root + ':redacted');
+  assert.equal(normalizePath('/invite/temporary-code'), '/invite/:token');
+  assert.equal(normalizePath('https://example.com/api/orders'), '');
+  assert.equal(normalizePath('/assets/checkout.js'), '/assets/checkout.js');
+  assert.equal(normalizePath(root + ':redacted'), root + ':redacted');
+});
+
+test('la télémétrie retire les valeurs confidentielles des messages, piles et métadonnées', () => {
+  const event = toEvent({
+    source: 'web',
+    message: 'Configuration { "client_secret": "synthetic-secret" }',
+    stack: 'SDK pi_demo_secret_synthetic followed by sk_test_EXAMPLE',
+    path: '/api/profile/recipient%40example.com',
+    userAgent: 'Example browser recipient@example.com',
+    requestId: 'reset_token = synthetic-token',
+  });
+  const serialized = JSON.stringify(event);
+  for (const confidential of ['synthetic-secret', 'pi_demo_secret_synthetic', 'sk_test_EXAMPLE', 'recipient', 'synthetic-token']) {
+    assert.equal(serialized.includes(confidential), false, confidential);
+  }
+  assert.equal(event.path, '/api/profile/:redacted');
+  assert.match(event.message, /\[redacted\]/);
+});

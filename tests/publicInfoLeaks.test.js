@@ -84,16 +84,16 @@ test('GET /health expose le nom de base seulement avec le bon jeton dédié', as
   } finally { delete process.env.HEALTH_DETAILS_TOKEN; }
 });
 
-test('URL d\'image : PUBLIC_API_URL est préféré à l\'en-tête Host', () => {
-  const req = { headers: { 'x-forwarded-proto': 'https' }, protocol: 'https', get: () => 'evil.example' };
-  process.env.PUBLIC_API_URL = 'https://api.afroeat.example/';
-  try {
-    assert.equal(publicBase(req), 'https://api.afroeat.example');
-    delete process.env.PUBLIC_API_URL;
-    assert.equal(publicBase(req), 'https://evil.example');
-    process.env.PUBLIC_API_URL = 'javascript:alert(1)';
-    assert.equal(publicBase(req), 'https://evil.example');
-  } finally { delete process.env.PUBLIC_API_URL; }
+test('URL publique des images : uniquement une origine de confiance configurée côté serveur', () => {
+  const hosted = { NODE_ENV: 'production' };
+  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/' }), 'https://api.afroeat.example');
+  assert.equal(publicBase(hosted), null);
+  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'http://api.afroeat.example' }), null);
+  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/api' }), null);
+  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/?x=1' }), null);
+  assert.equal(publicBase({ VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'catalogue.vercel.app', VERCEL_URL: 'build.vercel.app' }), 'https://catalogue.vercel.app');
+  assert.equal(publicBase({ VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_PROJECT_PRODUCTION_URL: 'catalogue.vercel.app', VERCEL_URL: 'preview.vercel.app' }), 'https://preview.vercel.app');
+  assert.equal(publicBase({ PORT: '5080' }), 'http://localhost:5080');
 });
 
 test('PUT /restaurants/:id : `owner` ignoré pour un restaurant, pris en compte pour un admin', async () => {
@@ -105,4 +105,41 @@ test('PUT /restaurants/:id : `owner` ignoré pour un restaurant, pris en compte 
   const asAdmin = await buildUpdatePayload({ owner: target }, { role: 'admin', _id: 'adm' });
   assert.equal(String(asAdmin.owner), target);
   void Restaurant;
+});
+
+test('le service livreur renvoie un message générique quand sa dépendance échoue', async () => {
+  const { getAvailableDeliveryOrders } = require('../controllers/deliveryController');
+  const oldFind = User.findById;
+  User.findById = () => { throw new Error('Diagnostic interne de test'); };
+  const req = { user: { _id: 'test' }, requestId: 'req-test' };
+  const res = {
+    locals: {},
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  try {
+    await getAvailableDeliveryOrders(req, res);
+    assert.equal(res.statusCode, 500);
+    assert.deepEqual(res.body, { success: false, message: 'Erreur serveur.', requestId: 'req-test' });
+    assert.equal(res.locals.errorDetail, 'Diagnostic interne de test');
+  } finally { User.findById = oldFind; }
+});
+
+test('une fiche publique ne révèle pas le détail d’une erreur interne', async () => {
+  const { getRestaurantById } = require('../controllers/restaurantController');
+  const oldFind = Restaurant.findById;
+  Restaurant.findById = () => { throw new Error('Diagnostic interne de test'); };
+  const req = { params: { id: '64b000000000000000000009' }, requestId: 'req-test-public' };
+  const res = {
+    locals: {},
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  try {
+    await getRestaurantById(req, res);
+    assert.equal(res.statusCode, 500);
+    assert.deepEqual(res.body, {
+      success: false, message: 'Impossible de charger ce restaurant.', requestId: 'req-test-public',
+    });
+  } finally { Restaurant.findById = oldFind; }
 });

@@ -4,23 +4,45 @@ const crypto = require('crypto');
 
 const clip = (value, max) => String(value == null ? '' : value).slice(0, max);
 
-// Remplace les identifiants (ObjectId, nombres, jetons) pour regrouper les mêmes erreurs.
-const normalizePath = (raw) =>
-  clip(raw, 300)
-    .split('?')[0]
-    .replace(/(\/invite)\/[^/]+(?=\/|$)/gi, '$1/:token')
-    .replace(/[a-f0-9]{24}/gi, ':id')
-    .replace(/\/\d+(?=\/|$)/g, '/:n')
-    .replace(/\/[A-Za-z0-9_-]{32,}(?=\/|$)/g, '/:token');
-
 // Telemetry must not retain known credential formats or contact addresses.
 const redactTelemetry = (value) => String(value ?? '')
   .replace(/\b(?:mongodb(?:\+srv)?|postgres(?:ql)?|redis(?:s)?):\/\/[^\s"'<>]+/gi, '[redacted-uri]')
   .replace(/\bBearer\s+[A-Za-z0-9_.~+/=-]+/gi, 'Bearer [redacted]')
   .replace(/\b(?:sk_(?:live|test)_|rk_(?:live|test)_|whsec_)[A-Za-z0-9_-]+/g, '[redacted]')
+  .replace(/\b(?:pi|seti)_[A-Za-z0-9]+_secret_[A-Za-z0-9_-]+\b/g, '[redacted]')
   .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, '[redacted]')
   .replace(/\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b/gi, '[redacted]')
-  .replace(/\b((?:token|secret|password|api[_-]?key)\s*=\s*)[^\s&,;]+/gi, '$1[redacted]');
+  .replace(/(\b(?:token|secret|password|api[_-]?key|client[_-]?secret|reset[_-]?token)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s&,;]+)/gi, '$1[redacted]');
+
+const decodePathSegment = (segment) => {
+  try {
+    // Bound repeated unescaping. Remaining encoded values are not stored.
+    for (let i = 0; i < 2 && segment.includes('%'); i++) {
+      segment = decodeURIComponent(segment);
+    }
+    return segment;
+  } catch {
+    return '';
+  }
+};
+
+// Use route-shaped paths only. This is applied to stored telemetry and request logs.
+const normalizePath = (raw) => {
+  const pathname = clip(raw, 300).split(/[?#]/, 1)[0];
+  if (!pathname.startsWith('/') || pathname.startsWith('//')) return '';
+  const parts = pathname.split('/');
+  return parts.map((part, index) => {
+    if (part === '') return '';
+    if (parts[index - 1]?.toLowerCase() === 'invite') return ':token';
+    if (/^:(?:id|n|token|redacted)$/.test(part)) return part;
+    const value = decodePathSegment(part);
+    if (!value || redactTelemetry(value) !== value) return ':redacted';
+    if (/^[a-f0-9]{24}$/i.test(value)) return ':id';
+    if (/^\d+$/.test(value)) return ':n';
+    if (/^[a-z0-9_-]{32,}$/i.test(value) || /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value)) return ':token';
+    return /^[a-z0-9_.-]{1,80}$/i.test(value) && value !== '.' && value !== '..' ? value : ':redacted';
+  }).join('/');
+};
 
 const firstStackLine = (stack) => {
   const line = String(stack || '').split('\n').find((l) => /at\s|@/.test(l)) || '';
@@ -46,9 +68,9 @@ const toEvent = (input = {}) => {
     method: clip(input.method, 10).toUpperCase(),
     path,
     status: Number(input.status) || 0,
-    lastRequestId: clip(input.requestId, 80),
+    lastRequestId: clip(redactTelemetry(input.requestId), 80),
     lastUserRole: clip(input.userRole, 20),
-    lastUserAgent: clip(input.userAgent, 200),
+    lastUserAgent: clip(redactTelemetry(input.userAgent), 200),
   };
 };
 
