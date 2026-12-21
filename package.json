@@ -7,7 +7,7 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "check:syntax": "node scripts/check-syntax.js",
-    "test": "node --test",
+    "test": "node --require ./scripts/test-network-guard.cjs --test",
     "db:sync-indexes": "node scripts/sync-indexes.js",
     "db:seed-demo-staging": "node seed/seedDemoStaging.js",
     "vercel-build": "node scripts/sync-indexes.js --soft"
@@ -31,6 +31,7 @@
     "stripe": "^23.2.0"
   },
   "overrides": {
-    "minimatch": "^11.0.1"
+    "minimatch": "^11.0.1",
+    "semver@7": "7.8.6"
   }
 }

@@ -4,17 +4,24 @@ const mongoose = require('mongoose');
 const UploadedImage = require('../models/UploadedImage');
 const { parseImageDataUrl, IMAGE_MESSAGES, MAX_IMAGES_PER_USER } = require('../utils/imageUpload');
 
-// Préfère PUBLIC_API_URL (configuré) à l'en-tête Host, contrôlé par le client.
-const publicBase = (req) => {
-  const configured = String(process.env.PUBLIC_API_URL || '').trim();
-  if (configured) {
-    try {
-      const url = new URL(configured);
-      if (url.protocol === 'https:' || url.protocol === 'http:') return url.toString().replace(/\/+$/, '');
-    } catch { /* valeur invalide : repli sur l'hôte de la requête */ }
+// Never derive a persisted asset URL from request headers.
+const publicBase = (env = process.env) => {
+  const hosted = env.NODE_ENV === 'production' || env.VERCEL === '1';
+  const deploymentHost = env.VERCEL_ENV === 'production'
+    ? env.VERCEL_PROJECT_PRODUCTION_URL || env.VERCEL_URL
+    : env.VERCEL_URL;
+  const port = String(env.PORT || '5000');
+  const value = String(env.PUBLIC_API_URL || '').trim()
+    || (deploymentHost ? 'https://' + deploymentHost : '')
+    || (!hosted && /^\d{1,5}$/.test(port) ? 'http://localhost:' + port : '');
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' && (hosted || url.protocol !== 'http:')) return null;
+    if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
   }
-  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
-  return `${proto}://${req.get('host')}`;
 };
 
 /** POST /api/images — { dataUrl } -> { url } (restaurant, admin). */
@@ -26,6 +33,14 @@ const uploadImage = async (req, res) => {
         success: false,
         code: parsed.error,
         message: IMAGE_MESSAGES[parsed.error],
+      });
+    }
+    const base = publicBase();
+    if (!base) {
+      return res.status(503).json({
+        success: false,
+        code: 'IMAGE_ORIGIN_UNAVAILABLE',
+        message: 'L’hébergement des images est momentanément indisponible.',
       });
     }
     const count = await UploadedImage.countDocuments({ owner: req.user._id });
@@ -41,7 +56,7 @@ const uploadImage = async (req, res) => {
     return res.status(201).json({
       success: true,
       id: String(image._id),
-      url: `${publicBase(req)}/api/images/${image._id}`,
+      url: `${base}/api/images/${image._id}`,
     });
   } catch (error) {
     console.error('Upload image error:', error.message);

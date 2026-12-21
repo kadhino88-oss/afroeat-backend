@@ -4,6 +4,8 @@ const jwt = require('jsonwebtoken');
 const { sendMail } = require('../utils/mailer');
 const { generateResetToken, hashResetToken, isValidResetToken, resetLink, resetEmail } = require('../utils/passwordReset');
 const User = require('../models/User');
+const { respondWithInternalError } = require('../utils/internalErrorResponse');
+
 
 const allowedRoles = ['client', 'restaurant', 'livreur'];
 const partnerRoles = ['restaurant', 'livreur'];
@@ -434,10 +436,7 @@ const loginUser = async (req, res) => {
         : {}),
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur',
-    });
+    return respondWithInternalError(req, res, { scope: 'USER CONTROLLER ERROR', error });
   }
 };
 
@@ -585,10 +584,7 @@ const getMe = async (req, res) => {
       user: formatUser(user),
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur',
-    });
+    return respondWithInternalError(req, res, { scope: 'USER CONTROLLER ERROR', error });
   }
 };
 
@@ -675,10 +671,7 @@ const updateMe = async (req, res) => {
       user: formatUser(updatedUser),
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur',
-    });
+    return respondWithInternalError(req, res, { scope: 'USER CONTROLLER ERROR', error });
   }
 };
 
@@ -754,10 +747,7 @@ const getDrivers = async (req, res) => {
       }),
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      message: error.message || 'Erreur serveur',
-    });
+    return respondWithInternalError(req, res, { scope: 'USER CONTROLLER ERROR', error });
   }
 };
 
