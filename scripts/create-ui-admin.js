@@ -8,6 +8,7 @@ require('dotenv').config();
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const User = require('../models/User');
+const { assertTestDatabase, assertTestMongoUri } = require('../utils/testEnvironmentGuard');
 
 const EMAIL = 'admin-ui@afroeat.test';
 
@@ -23,7 +24,9 @@ const main = async () => {
   }
 
   const password = `Ui-${crypto.randomBytes(9).toString('base64url')}#1a`;
-  await mongoose.connect(process.env.MONGO_URI);
+  assertTestMongoUri(process.env.MONGO_URI);
+  await mongoose.connect(process.env.MONGO_URI, { autoIndex: false, autoCreate: false });
+  try { assertTestDatabase(mongoose.connection.name); } catch (error) { await mongoose.disconnect(); throw error; }
 
   let user = await User.findOne({ email: EMAIL }).select('+password');
   if (!user) {

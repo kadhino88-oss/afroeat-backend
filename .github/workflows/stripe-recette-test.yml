@@ -59,6 +59,11 @@ jobs:
               echo "::error::Aucune clé Stripe de test (sk_test_…) visible : ajoute un SECRET (onglet Secrets, pas Variables, onglet Actions) nommé exactement STRIPE_TEST_SECRET_KEY dans ce dépôt (afroeat-backend)."
               exit 1 ;;
           esac
+      - name: Attester le mode de recette distant avant toute modification
+        env:
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: |
+          node -e 'require("./utils/testEnvironmentGuard").assertTestApiReady("https://afroeat-api-test.vercel.app/api", process.env.HEALTH_DETAILS_TOKEN).catch(error => {console.error(error.message); process.exitCode = 1})'
       - name: Préparer les comptes et le menu de test
         env:
           AFROEAT_ENV: staging
@@ -71,4 +76,5 @@ jobs:
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_TEST_WEBHOOK_SECRET: ${{ secrets.STRIPE_TEST_WEBHOOK_SECRET }}
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
         run: node scripts/stripe-recette.js

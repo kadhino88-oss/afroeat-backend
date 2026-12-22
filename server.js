@@ -19,6 +19,7 @@ const EXPECTED_DATABASE_NAME = String(process.env.AFROEAT_MONGO_DB_NAME || '').t
 const MONGO_URI = String(process.env.MONGO_URI || '').trim();
 const isVercelRuntime = process.env.VERCEL === '1';
 const { assertDatabaseEnvironment } = require('./utils/databaseEnvironment');
+const { isStagingSandbox } = require('./utils/runtimeEnvironment');
 
 const isProduction = NODE_ENV === 'production';
 const serverStartedAt = Date.now();
@@ -308,7 +309,7 @@ app.get('/health', (req, res) => {
   const connected = readyState === 1;
   const mongoState = getMongoStateLabel(readyState);
   const databaseDetails = hasHealthDetailsAccess(req)
-    ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null }
+    ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null, testSandbox: isStagingSandbox() }
     : {};
 
   return res.status(connected ? 200 : 503).json({

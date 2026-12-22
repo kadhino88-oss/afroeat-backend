@@ -13,6 +13,7 @@
  *         node scripts/stripe-recette.js
  */
 const crypto = require('crypto');
+const { assertTestApiReady } = require('../utils/testEnvironmentGuard');
 
 const API = String(process.env.E2E_API_URL || 'https://afroeat-api-test.vercel.app/api').replace(/\/+$/, '');
 const PASSWORD = process.env.TEST_OWNER_PASSWORD || '';
@@ -191,17 +192,21 @@ const finish = () => {
 const main = async () => {
   console.log(`Recette Stripe (mode test) — ${API}\n`);
 
-  await step('Stripe : clé de test valide, compte en mode test', async () => {
+  if (!(await step('API de recette : base et mode Stripe TEST confirmés', async () => {
+    await assertTestApiReady(API, process.env.HEALTH_DETAILS_TOKEN);
+  }))) return finish();
+
+  if (!(await step('Stripe : clé de test valide, compte en mode test', async () => {
     const response = await stripe('GET', '/balance');
     expectStatus(response, 200, 'solde Stripe : ');
     expect(response.json?.livemode === false, 'le compte répond en mode réel : arrêt');
-  });
+  }))) return finish();
 
   await step('préparation : restaurant de test, client, comptes', async () => {
     const menu = await call('GET', '/menu');
     expectStatus(menu, 200);
     const items = menu.json?.menuItems || [];
-    const yassa = items.find((item) => /yassa/i.test(item.name));
+    const yassa = items.find((item) => item.name === 'Poulet yassa (TEST)');
     expect(yassa, 'plats de test introuvables (lance la préparation des comptes de test)');
     state.restaurantId = yassa.restaurant?._id || yassa.restaurant;
     state.items = [{ menuItem: String(yassa._id), quantity: 1 }];
