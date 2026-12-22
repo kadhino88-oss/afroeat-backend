@@ -30,18 +30,25 @@ jobs:
           failures=""
           probe() {
             local name="$1" url="$2" expect="$3"
-            local code body
+            local code body reason attempt
             for attempt in 1 2 3; do
-              body=$(curl -s -m 25 -w '\n%{http_code}' "$url")
-              code=$(echo "$body" | tail -n1)
-              if [ "$code" = "200" ] && echo "$body" | grep -q "$expect"; then
-                echo "OK   $name ($url)"
-                return 0
+              if body=$(curl -s -m 25 -w '\n%{http_code}' "$url"); then
+                code=${body##*$'\n'}
+                if [[ "$code" == "200" && "$body" == *"$expect"* ]]; then
+                  echo "OK   $name ($url)"
+                  return 0
+                fi
+                reason="HTTP $code"
+                if [[ "$code" == "200" ]]; then
+                  reason="HTTP 200, contenu inattendu"
+                fi
+              else
+                reason="transfert interrompu (curl $?)"
               fi
-              sleep 10
+              if [[ "$attempt" != 3 ]]; then sleep 10; fi
             done
-            echo "KO   $name ($url) : HTTP $code"
-            failures="${failures}- **${name}** : HTTP ${code} sur ${url}"$'\n'
+            echo "KO   $name ($url) : $reason"
+            failures="${failures}- **${name}** : ${reason} sur ${url}"$'\n'
           }
           probe "API" "https://afroeat-api-staging.vercel.app/health" '"success":true'
           probe "API (restaurants)" "https://afroeat-api-staging.vercel.app/api/restaurants" '"success"'
