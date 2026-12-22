@@ -56,3 +56,7 @@ la même que la vraie base.
    accepter la commande côté restaurant.
 
 Les versements (Stripe Connect) restent désactivés tant que `STRIPE_CONNECT_PAYOUTS_ENABLED` n'est pas `true`.
+
+## Attestation avant les recettes automatisées
+
+Les workflows de commande et de paiement exigent un jeton de santé dédié à l’API de test. Configurez la même valeur aléatoire (au moins 16 caractères) dans `HEALTH_DETAILS_TOKEN` exclusivement sur le projet API de test et dans le secret GitHub Actions `TEST_HEALTH_DETAILS_TOKEN`, pas dans le code ni le chat. Le contrôle protégé confirme la connexion à `afroeat_test` et le mode Stripe test du serveur avant toute écriture. La clé Stripe réelle ne peut pas satisfaire ce contrôle. La base de test doit être explicitement indiquée dans l’URI MongoDB. Si une preuve manque, la recette s’arrête sans créer de compte ni de commande. Les indicateurs publics ne changent pas.

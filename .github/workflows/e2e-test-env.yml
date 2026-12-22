@@ -38,6 +38,11 @@ jobs:
             echo "::error::TEST_MONGO_URI est identique à la vraie base : refusé."
             exit 1
           fi
+      - name: Attester le mode de recette distant avant toute modification
+        env:
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: |
+          node -e 'require("./utils/testEnvironmentGuard").assertTestApiReady("https://afroeat-api-test.vercel.app/api", process.env.HEALTH_DETAILS_TOKEN).catch(error => {console.error(error.message); process.exitCode = 1})'
       - name: Préparer les comptes et le menu de test
         env:
           AFROEAT_ENV: staging
@@ -47,4 +52,5 @@ jobs:
       - name: Parcours complet sur l'API de test
         env:
           TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
         run: node scripts/e2e-test-env.js

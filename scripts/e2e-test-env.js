@@ -8,6 +8,7 @@
  * Usage : TEST_OWNER_PASSWORD=... node scripts/e2e-test-env.js
  */
 const crypto = require('crypto');
+const { assertTestApiReady } = require('../utils/testEnvironmentGuard');
 
 const API = String(process.env.E2E_API_URL || 'https://afroeat-api-test.vercel.app/api').replace(/\/+$/, '');
 const SITE = 'https://afroeat-app-test.vercel.app';
@@ -110,42 +111,26 @@ const finish = () => {
 const main = async () => {
   console.log(`Test de bout en bout — ${API}\n`);
 
-  await step('API en ligne, base de test connectée', async () => {
-    // Le premier appel après une période d'inactivité peut tomber pendant la reconnexion à la base :
-    // trois essais espacés avant de conclure à une vraie panne.
-    let response;
-    let json;
-    for (let attempt = 1; attempt <= 3; attempt += 1) {
-      response = await fetch(API.replace(/\/api$/, '/health'), {
-        headers: process.env.HEALTH_DETAILS_TOKEN ? { 'x-health-token': process.env.HEALTH_DETAILS_TOKEN } : {},
-      });
-      json = await response.json().catch(() => ({}));
-      if (response.status === 200) break;
-      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 4000));
-    }
-    expect(response.status === 200, `santé ${response.status}`);
-    expect(json?.database?.connected === true, 'base non connectée');
-    // Sans jeton de santé, le serveur masque le nom de la base (durcissement du 26/11). On n'échoue alors pas : l'identité
-    // de la base est prouvée par l'étape suivante (le menu créé avec TEST_MONGO_URI doit être servi par l'API), et le
-    // workflow refuse déjà une TEST_MONGO_URI identique à la vraie base. Un nom visible mais différent échoue toujours.
-    const dbName = json?.database?.name;
-    if (dbName) expect(dbName === 'afroeat_test', `mauvaise base : ${dbName}`);
-    expect(json?.features?.stripe === true, 'Stripe inactif');
-    return dbName ? `base ${dbName}` : 'nom de la base masqué (pas de jeton) : identité prouvée par le menu de test';
-  });
+  if (!(await step('API en ligne, base et Stripe TEST vérifiés', async () => {
+    await assertTestApiReady(API, process.env.HEALTH_DETAILS_TOKEN);
+    return 'base et mode de test attestés';
+  }))) return finish();
 
   await step('menu du restaurant de test disponible', async () => {
     const response = await call('GET', '/menu');
     expectStatus(response, 200);
     const items = response.json?.menuItems || [];
-    const yassa = items.find((item) => /yassa/i.test(item.name));
-    const alloco = items.find((item) => /alloco/i.test(item.name));
+    const yassa = items.find((item) => item.name === 'Poulet yassa (TEST)');
+    const alloco = items.find((item) => item.name === 'Alloco (TEST)');
     expect(yassa && alloco, 'plats de test introuvables (lance « Créer le restaurant TEST »)');
     state.restaurantId = yassa.restaurant?._id || yassa.restaurant;
+    expect(String(state.restaurantId) === String(alloco.restaurant?._id || alloco.restaurant), 'plats appartenant à des restaurants différents');
     state.yassa = yassa;
     state.alloco = alloco;
     return `${items.length} plats`;
   });
+
+  if (!state.restaurantId) return finish();
 
   await step('client : création de compte puis connexion', async () => {
     const email = `e2e-client-${run}@afroeat.test`;

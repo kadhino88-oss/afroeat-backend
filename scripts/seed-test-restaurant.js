@@ -7,6 +7,7 @@ const mongoose = require('mongoose');
 const User = require('../models/User');
 const Restaurant = require('../models/Restaurant');
 const MenuItem = require('../models/MenuItem');
+const { assertTestDatabase, assertTestMongoUri } = require('../utils/testEnvironmentGuard');
 const { TEST_OWNER_EMAIL, TEST_COURIER_EMAIL, TEST_ADMIN_EMAIL, buildOwner, buildCourier, buildAdmin, buildRestaurant, buildMenuItems } = require('../utils/testRestaurantSeed');
 
 const main = async () => {
@@ -19,7 +20,9 @@ const main = async () => {
     process.exit(1);
   }
 
-  await mongoose.connect(process.env.MONGO_URI);
+  assertTestMongoUri(process.env.MONGO_URI);
+  await mongoose.connect(process.env.MONGO_URI, { autoIndex: false, autoCreate: false });
+  try { assertTestDatabase(mongoose.connection.name); } catch (error) { await mongoose.disconnect(); throw error; }
 
   let owner = await User.findOne({ email: TEST_OWNER_EMAIL });
   if (!owner) {
