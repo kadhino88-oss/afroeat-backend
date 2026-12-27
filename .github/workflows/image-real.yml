@@ -1,0 +1,28 @@
+name: AfroEat - photo restaurant et retour Connect en test réel
+on:
+  push:
+    branches: ['qa/image-origin-real-20261227']
+    paths: ['scripts/image-real.cjs','.github/workflows/image-real.yml']
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-image-origin-real-20261227
+  cancel-in-progress: false
+jobs:
+  recette:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Recette API TEST attestée, un fichier synthétique puis retrait exact
+        env:
+          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: node scripts/image-real.cjs
