@@ -1,0 +1,28 @@
+name: AfroEat - compatibilité Accounts v2 marketplace en TEST
+on:
+  push:
+    branches: ['qa/connect-v2-marketplace-20261227']
+    paths: ['scripts/connect-v2-test.cjs','.github/workflows/connect-v2-test.yml']
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-connect-v2-marketplace-20261227
+  cancel-in-progress: false
+jobs:
+  recette:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Un seul test Accounts v2 destinataire fictif, sans activation des versements
+        env:
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: node scripts/connect-v2-test.cjs
