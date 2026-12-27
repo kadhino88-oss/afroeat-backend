@@ -10,6 +10,7 @@ const Order = require('../models/Order');
 const MenuItem = require('../models/MenuItem');
 const { isRevenueRecognizedOrder } = require('../utils/revenueRecognition');
 const { toPublicRestaurant } = require('../utils/publicRestaurant');
+const { strictAfricanRestaurantQuery } = require('../utils/osmPlaces');
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
@@ -135,6 +136,7 @@ const buildRestaurantFilters = (query = {}, { publicView = false } = {}) => {
   if (publicView) {
     // Catalogue public : jamais de commerce désactivé, quel que soit le paramètre.
     filters.isActive = true;
+    filters.$and = [strictAfricanRestaurantQuery()];
   } else if (query.isActive !== undefined) {
     filters.isActive = normalizeBoolean(query.isActive, true);
   }

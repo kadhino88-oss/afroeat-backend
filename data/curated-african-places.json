@@ -2,13 +2,14 @@
   {
     "name": "Yamba",
     "kind": "restaurant",
-    "cuisine": "Cuisine africaine contemporaine",
+    "cuisine": "Cuisine à revalider",
     "address": "Rue des Deux-Ponts 2",
     "postcode": "1205",
     "city": "Genève",
     "country": "Suisse",
-    "source": "https://access.sb/en/geneva/restaurants/dinner/yamba",
-    "verified": true
+    "source": "https://www.yamba.ch/",
+    "verified": false,
+    "verificationNote": "27/12/2026 : site officiel événementiel/saisonnier ; OSM node 2050875955 cuisine mexican ; aucune offre africaine actuelle confirmée. Suspendre la découverte jusqu’à preuve contraire."
   },
   {
     "name": "Gazelle d'Or African Village",
