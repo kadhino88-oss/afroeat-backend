@@ -30,6 +30,7 @@ const {
   isProductionLocked,
   isRealProduction,
   isLiveCommerceOpen,
+  isLiveRestaurantListed,
 } = require('../utils/runtimeEnvironment');
 const { resolveReturnBase } = require('./savedCardController');
 
@@ -229,6 +230,12 @@ const getAuthorizedOrder = async (orderId, req) => {
 
   if (!isOwner && req.user.role !== 'admin') {
     return { errorStatus: 403, errorMessage: 'Accès non autorisé à cette commande.' };
+  }
+
+  // Only new payment creation/selection is restricted. Webhook processing and
+  // refunds remain available for orders already paid or for a merchant later closed.
+  if (isRealProduction() && !isLiveRestaurantListed(order.restaurant?._id ?? order.restaurant)) {
+    return { errorStatus: 409, errorMessage: 'Ce restaurant ne prend pas encore de paiements en ligne.' };
   }
 
   const paymentBlock = getOrderPaymentCreationBlock(order);

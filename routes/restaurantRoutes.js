@@ -1,6 +1,6 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { getMarketplaceCommerceStatus } = require('../utils/runtimeEnvironment');
+const { getMarketplaceCommerceStatus, isLiveRestaurantListed } = require('../utils/runtimeEnvironment');
 
 const router = express.Router();
 
@@ -28,9 +28,15 @@ router.get('/', getRestaurants);
 router.get('/nearby', getNearbyRestaurants);
 
 // The global commerce switch is separate from opening hours and does not authorize an individual order.
-router.get('/commerce-status', (_req, res) =>
-  res.set('Cache-Control', 'no-store').status(200).json(getMarketplaceCommerceStatus(process.env, mongoose.connection))
-);
+router.get('/commerce-status', (req, res) => {
+  const status = getMarketplaceCommerceStatus(process.env, mongoose.connection);
+  if (req.query.restaurantId !== undefined) {
+    const id = String(req.query.restaurantId || '');
+    status.marketplaceCommerceEnabled = status.marketplaceCommerceEnabled && isLiveRestaurantListed(id);
+    status.marketplaceTestCommerceEnabled = status.marketplaceTestCommerceEnabled && /^[a-f0-9]{24}$/i.test(id);
+  }
+  return res.set('Cache-Control', 'no-store').status(200).json(status);
+});
 
 router.get(
   '/my',

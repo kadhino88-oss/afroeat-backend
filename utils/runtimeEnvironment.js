@@ -47,16 +47,40 @@ const isLiveCommerceOpen = (env = process.env) =>
 const isProductionLocked = (env = process.env) =>
   isRealProduction(env) && !isLiveCommerceOpen(env);
 
+// A production pilot is an explicit set of merchant IDs, never the whole public
+// directory or every registered restaurant. Missing or malformed input fails closed.
+const liveRestaurantIds = (env = process.env) => {
+  const raw = String(env.AFROEAT_LIVE_RESTAURANT_IDS || '').trim();
+  if (!raw) return [];
+  const ids = raw.split(',').map(id => id.trim().toLowerCase());
+  if (!ids.every(id => /^[a-f0-9]{24}$/.test(id))) return [];
+  return [...new Set(ids)];
+};
+const isLiveRestaurantListed = (id, env = process.env) =>
+  liveRestaurantIds(env).includes(String(id?._id ?? id ?? '').trim().toLowerCase());
+const isRestaurantOnlineOrderingEligible = (restaurant, env = process.env) => {
+  if (!restaurant || restaurant.isActive !== true || !restaurant.owner) return false;
+  if (isRealProduction(env)) return isLiveCommerceOpen(env) && isLiveRestaurantListed(restaurant._id ?? restaurant.id, env);
+  return isStagingSandbox(env) || env.NODE_ENV !== 'production';
+};
+const isVerifiedRestaurantOwner = owner =>
+  owner?.role === 'restaurant' && owner.accountStatus === 'active' &&
+  owner.isIdentityVerified === true && owner.isWorkAuthorized === true;
+
 // Readiness for a separate sandbox UI. This never opens live commerce and
 // positively attests the active test database connection as well as Stripe TEST.
 const getMarketplaceCommerceStatus = (env = process.env, database = {}) => ({
-  marketplaceCommerceEnabled: isLiveCommerceOpen(env),
+  marketplaceCommerceEnabled: isLiveCommerceOpen(env) && liveRestaurantIds(env).length > 0,
   marketplaceTestCommerceEnabled: isStagingSandbox(env) &&
     database?.readyState === 1 && database?.name === 'afroeat_test',
 });
 
 module.exports = {
   getMarketplaceCommerceStatus,
+  liveRestaurantIds,
+  isLiveRestaurantListed,
+  isRestaurantOnlineOrderingEligible,
+  isVerifiedRestaurantOwner,
   isStripeTestKey,
   isStripeLiveKey,
   isStagingSandbox,

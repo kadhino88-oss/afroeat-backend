@@ -132,5 +132,29 @@ test('sandbox UI commerce is enabled only with exact connected test database and
   }
   assert.equal(getMarketplaceCommerceStatus({...safe,STRIPE_SECRET_KEY:'sk_live_abc'},connection).marketplaceTestCommerceEnabled,false);
   assert.equal(getMarketplaceCommerceStatus({...safe,AFROEAT_ENV:'production'},connection).marketplaceTestCommerceEnabled,false);
-  assert.deepEqual(getMarketplaceCommerceStatus(live({}),{readyState:1,name:'afroeatDB'}),{marketplaceCommerceEnabled:true,marketplaceTestCommerceEnabled:false});
+  assert.deepEqual(getMarketplaceCommerceStatus(live({AFROEAT_LIVE_RESTAURANT_IDS:'6afd85d73dfb3ecddcef3bf8'}),{readyState:1,name:'afroeatDB'}),{marketplaceCommerceEnabled:true,marketplaceTestCommerceEnabled:false});
+});
+
+test('pilot allowlist refuses missing/malformed/live nonpartner IDs and requires verified owner',()=>{
+ const {liveRestaurantIds,isLiveRestaurantListed,isRestaurantOnlineOrderingEligible,isVerifiedRestaurantOwner,getMarketplaceCommerceStatus}=require('../utils/runtimeEnvironment');
+ const id='6afd85d73dfb3ecddcef3bf8', unrelated='6b099880046072242ae861f6';
+ for (const invalid of [undefined,'','*','everything',id+',oops',id+',']){
+  const e=live({AFROEAT_LIVE_RESTAURANT_IDS:invalid});
+  assert.deepEqual(liveRestaurantIds(e),[]);
+  assert.equal(getMarketplaceCommerceStatus(e).marketplaceCommerceEnabled,false);
+  assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true},e),false);
+ }
+ const e=live({AFROEAT_LIVE_RESTAURANT_IDS:id});
+ assert.equal(getMarketplaceCommerceStatus(e).marketplaceCommerceEnabled,true);
+ assert.equal(isLiveRestaurantListed(id,e),true);
+ assert.equal(isLiveRestaurantListed(unrelated,e),false);
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true},e),true);
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:unrelated,owner:'owner',isActive:true},e),false);
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:null,isActive:true},e),false);
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:false},e),false);
+ const owner={role:'restaurant',accountStatus:'active',isIdentityVerified:true,isWorkAuthorized:true};
+ assert.equal(isVerifiedRestaurantOwner(owner),true);
+ for(const bad of [{role:'admin'},{accountStatus:'pending_verification'},{accountStatus:'suspended'},{isIdentityVerified:false},{isWorkAuthorized:false}])assert.equal(isVerifiedRestaurantOwner({...owner,...bad}),false);
+ const sandbox=env({AFROEAT_ENV:'staging',STRIPE_SECRET_KEY:'sk_test_ok'});
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true},sandbox),true);
 });

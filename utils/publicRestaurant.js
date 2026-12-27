@@ -1,4 +1,5 @@
 'use strict';
+const { isRestaurantOnlineOrderingEligible } = require('./runtimeEnvironment');
 
 // Projection publique d'un commerce : liste blanche explicite.
 // Jamais de donnée du propriétaire (e-mail, téléphone, rôle, statut, identité),
@@ -50,6 +51,7 @@ const toPublicRestaurant = (restaurantDoc, menuItems = [], extra = {}) => {
     menus,
     categories: categories.length ? categories : (Array.isArray(restaurant.categories) ? restaurant.categories : []),
     ...extra,
+    onlineOrderingEligible: isRestaurantOnlineOrderingEligible(restaurant),
   };
   if (restaurant.location && typeof restaurant.location === 'object') {
     out.location = { latitude: restaurant.location.latitude ?? null, longitude: restaurant.location.longitude ?? null };

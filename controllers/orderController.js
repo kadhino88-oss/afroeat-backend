@@ -30,9 +30,10 @@ const stripeClient = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.e
 
 // Le propriétaire de la fiche doit avoir un compte actif (suspension, suppression de compte).
 const isRestaurantOwnerActive = async (restaurant) => {
-  if (!restaurant?.owner) return true; // fiche sans propriétaire (annuaire / admin) : pas de contrôle
-  const owner = await User.findById(restaurant.owner).select('accountStatus').lean();
+  if (!restaurant?.owner) return !isRealProduction(); // an ownerless public listing may never accept a live order
+  const owner = await User.findById(restaurant.owner).select('accountStatus role isIdentityVerified isWorkAuthorized').lean();
   if (!owner) return false;
+  if (isRealProduction()) return isVerifiedRestaurantOwner(owner);
   return !['suspended', 'deleted', 'rejected'].includes(String(owner.accountStatus || ''));
 };
 
@@ -57,7 +58,7 @@ const { sanitizeOrderForViewer } = require('../utils/orderResponseSanitizer');
 const { evaluateCourierAssignmentEligibility } = require('../utils/courierAssignmentEligibility');
 const { isConnectPayoutsEnabled } = require('../utils/marketplacePayouts');
 const { createDeliveredOrderTransfers } = require('../utils/marketplacePayouts');
-const { isProductionLocked, isRealProduction } = require('../utils/runtimeEnvironment');
+const { isProductionLocked, isRealProduction, isLiveCommerceOpen, isLiveRestaurantListed, isVerifiedRestaurantOwner } = require('../utils/runtimeEnvironment');
 const { buildManualDeliveryAssignmentFilter } = require('../utils/manualDeliveryAssignment');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -792,6 +793,16 @@ const createOrder = async (req, res) => {
       });
     }
 
+    if (isProductionLocked()) {
+      return res.status(503).json({ success: false, code: 'MARKETPLACE_COMMERCE_NOT_READY',
+        message: 'La prise de commandes sera activée après validation des paiements et des versements partenaires.' });
+    }
+    // En production, une liste explicite limite le pilote aux partenaires validés.
+    if (isRealProduction() && !isLiveRestaurantListed(restaurantExists._id)) {
+      return res.status(409).json({ success: false, code: 'RESTAURANT_ONLINE_ORDERS_NOT_READY',
+        message: 'Ce restaurant ne prend pas encore de commandes en ligne.' });
+    }
+
     // Un propriétaire suspendu ou supprimé ne reçoit plus de commandes, même si sa fiche est encore visible.
     if (!(await isRestaurantOwnerActive(restaurantExists))) {
       return res.status(409).json({
@@ -824,16 +835,6 @@ const createOrder = async (req, res) => {
         success: false,
         code: 'RESTAURANT_CLOSED',
         message: 'Ce restaurant est actuellement fermé.',
-      });
-    }
-
-    // This repository snapshot is not cleared for marketplace production:
-    // no verified payout corridor or cash-collection ledger is enabled.
-    if (isProductionLocked()) {
-      return res.status(503).json({
-        success: false,
-        code: 'MARKETPLACE_COMMERCE_NOT_READY',
-        message: 'La prise de commandes sera activée après validation des paiements marketplace et des versements partenaires.',
       });
     }
 
@@ -1523,6 +1524,12 @@ const getOrderQuote = async (req, res) => {
       });
     }
 
+    // Keep read-only quotes available while the global marketplace is closed.
+    // During a live pilot, only its explicitly listed merchants may quote delivery.
+    if (isRealProduction() && isLiveCommerceOpen() && !isLiveRestaurantListed(restaurantDoc._id)) {
+      return res.status(409).json({ success: false, code: 'RESTAURANT_ONLINE_ORDERS_NOT_READY',
+        message: 'Ce restaurant ne prend pas encore de commandes en ligne.' });
+    }
     if (!(await isRestaurantOwnerActive(restaurantDoc))) {
       return res.status(409).json({
         success: false,
