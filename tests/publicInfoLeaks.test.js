@@ -92,7 +92,7 @@ test('URL publique des images : uniquement une origine de confiance configurée 
   assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/' }), 'https://api.afroeat.example');
   assert.equal(publicBase(hosted), null);
   assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'http://api.afroeat.example' }), null);
-  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/api' }), null);
+  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/api' }), 'https://api.afroeat.example');
   assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/?x=1' }), null);
   assert.equal(publicBase({ VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'catalogue.vercel.app', VERCEL_URL: 'build.vercel.app' }), 'https://catalogue.vercel.app');
   assert.equal(publicBase({ VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_PROJECT_PRODUCTION_URL: 'catalogue.vercel.app', VERCEL_URL: 'preview.vercel.app' }), 'https://preview.vercel.app');

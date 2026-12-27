@@ -22,21 +22,16 @@ const listCountryCodes = (value) => String(value || '')
   .map((country) => country.trim().toUpperCase())
   .filter((country) => /^[A-Z]{2}$/.test(country));
 
-const getPublicApiUrl = () => {
-  const raw = String(process.env.PUBLIC_API_URL || '').trim();
-  if (!raw) throw new Error('PUBLIC_API_URL est manquant.');
-  const url = new URL(raw);
-  if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') {
-    throw new Error('PUBLIC_API_URL doit utiliser HTTPS.');
-  }
-  if (process.env.NODE_ENV === 'production' &&
-      (
-        ['localhost', '127.0.0.1'].includes(url.hostname.toLowerCase()) ||
-        ['.invalid', '.example', '.test'].some((suffix) => url.hostname.toLowerCase().endsWith(suffix))
-      )) {
-    throw new Error('PUBLIC_API_URL doit utiliser un domaine public réel en production.');
-  }
-  return url.toString().replace(/\/$/, '');
+const { publicApiOrigin } = require('../utils/publicApiOrigin');
+const getPublicApiUrl = (env = process.env) => {
+  const origin = publicApiOrigin(env);
+  if (!origin) throw new Error('PUBLIC_API_URL est manquant ou invalide.');
+  const url = new URL(origin);
+  if ((env.NODE_ENV === 'production' || env.VERCEL === '1') && (
+    ['localhost', '127.0.0.1', '0.0.0.0', '[::1]'].includes(url.hostname.toLowerCase()) ||
+    ['.invalid', '.example', '.test'].some(suffix => url.hostname.toLowerCase().endsWith(suffix))
+  )) throw new Error('PUBLIC_API_URL doit utiliser un domaine public réel en production.');
+  return origin;
 };
 
 const getPublicWebUrl = () => {
@@ -385,6 +380,7 @@ const retryPayoutsCron = async (req, res) => {
 
 module.exports = {
   retryPayoutsCron,
+  getPublicApiUrl,
   getConnectStatus,
   startConnectOnboarding,
   createConnectDashboardLink,
