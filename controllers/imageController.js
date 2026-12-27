@@ -2,6 +2,9 @@
 
 const mongoose = require('mongoose');
 const UploadedImage = require('../models/UploadedImage');
+const Restaurant = require('../models/Restaurant');
+const MenuItem = require('../models/MenuItem');
+const { readPartnerImageFallback } = require('../utils/partnerImageFallback');
 const { parseImageDataUrl, IMAGE_MESSAGES, MAX_IMAGES_PER_USER } = require('../utils/imageUpload');
 
 const { publicApiOrigin: publicBase } = require('../utils/publicApiOrigin');
@@ -52,10 +55,11 @@ const getImage = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(String(req.params.id))) {
       return res.status(404).json({ success: false, message: 'Image introuvable.' });
     }
-    const image = await UploadedImage.findById(req.params.id).select('contentType data');
+    const stored = await UploadedImage.findById(req.params.id).select('contentType data');
+    const image = stored || await readPartnerImageFallback(req.params.id, { Restaurant, MenuItem });
     if (!image) return res.status(404).json({ success: false, message: 'Image introuvable.' });
     res.set('Content-Type', image.contentType);
-    res.set('Cache-Control', 'public, max-age=31536000, immutable');
+    res.set('Cache-Control', stored ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Cross-Origin-Resource-Policy', 'cross-origin');
     return res.send(image.data);
