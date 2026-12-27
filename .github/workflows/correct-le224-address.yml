@@ -1,0 +1,26 @@
+name: AfroEat - adresse officielle Le224, correction ciblée
+on:
+  push:
+    branches: ['qa/catalogue-le224-address-20261227']
+    paths: ['scripts/correct-le224-address.cjs','.github/workflows/correct-le224-address.yml']
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-catalogue-le224-address-20261227
+  cancel-in-progress: false
+jobs:
+  exact-address:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Corriger uniquement le record public existant après preuve officielle
+        env:
+          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+        run: node scripts/correct-le224-address.cjs
