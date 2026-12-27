@@ -57,7 +57,7 @@ const { sanitizeOrderForViewer } = require('../utils/orderResponseSanitizer');
 const { evaluateCourierAssignmentEligibility } = require('../utils/courierAssignmentEligibility');
 const { isConnectPayoutsEnabled } = require('../utils/marketplacePayouts');
 const { createDeliveredOrderTransfers } = require('../utils/marketplacePayouts');
-const { isProductionLocked } = require('../utils/runtimeEnvironment');
+const { isProductionLocked, isRealProduction } = require('../utils/runtimeEnvironment');
 const { buildManualDeliveryAssignmentFilter } = require('../utils/manualDeliveryAssignment');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
@@ -930,7 +930,7 @@ const createOrder = async (req, res) => {
       });
     }
 
-    if (isConnectPayoutsEnabled() && !marketplaceRates) {
+    if ((isRealProduction() || isConnectPayoutsEnabled()) && !marketplaceRates) {
       return res.status(503).json({
         success: false,
         code: 'MARKETPLACE_RATES_UNAVAILABLE',

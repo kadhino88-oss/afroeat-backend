@@ -99,3 +99,15 @@ test('routes déclarées et limitées en débit', () => {
   assert.match(server, /'\/api\/users\/forgot-password', authLimiter/);
   assert.match(server, /'\/api\/users\/reset-password', authLimiter/);
 });
+
+test('sandbox: aucun e-mail réel même avec Resend configuré', async () => {
+  const keys = ['AFROEAT_ENV','STRIPE_SECRET_KEY','RESEND_API_KEY','MAIL_FROM'];
+  const previous = Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+  try {
+    Object.assign(process.env,{AFROEAT_ENV:'staging',STRIPE_SECRET_KEY:'sk_test_fixture',RESEND_API_KEY:'fixture',MAIL_FROM:'qa@example.invalid'});
+    let called = 0;
+    const result = await sendMail({to:'example@example.invalid',subject:'sandbox',text:'test'},async()=>{called++;return {ok:true};});
+    assert.deepEqual(result,{sent:false,reason:'TEST_SANDBOX_SUPPRESSED'});
+    assert.equal(called,0);
+  } finally { for (const k of keys) previous[k]===undefined ? delete process.env[k] : process.env[k]=previous[k]; }
+});

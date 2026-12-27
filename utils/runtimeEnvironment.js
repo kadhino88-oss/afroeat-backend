@@ -1,5 +1,10 @@
 'use strict';
 
+const { loadMarketplaceRates } = require('../config/marketplaceRates');
+const hasValidMarketplaceRates = (raw) => {
+  try { return Object.keys(loadMarketplaceRates(raw ?? '')).length > 0; } catch { return false; }
+};
+
 /**
  * Environnement d'exécution et garde-fous « marketplace ».
  *
@@ -35,14 +40,23 @@ const isLiveCommerceOpen = (env = process.env) =>
   isRealProduction(env) &&
   String(env.AFROEAT_LIVE_COMMERCE || '').trim().toLowerCase() === 'open' &&
   isStripeLiveKey(env) &&
-  Boolean(String(env.STRIPE_WEBHOOK_SECRET || '').trim()) &&
-  Boolean(String(env.MARKETPLACE_RATES_JSON || '').trim());
+  /^whsec_\S+$/.test(String(env.STRIPE_WEBHOOK_SECRET || '').trim()) &&
+  hasValidMarketplaceRates(env.MARKETPLACE_RATES_JSON);
 
 /** Vrai quand les verrous marketplace de production doivent s'appliquer. */
 const isProductionLocked = (env = process.env) =>
   isRealProduction(env) && !isLiveCommerceOpen(env);
 
+// Readiness for a separate sandbox UI. This never opens live commerce and
+// positively attests the active test database connection as well as Stripe TEST.
+const getMarketplaceCommerceStatus = (env = process.env, database = {}) => ({
+  marketplaceCommerceEnabled: isLiveCommerceOpen(env),
+  marketplaceTestCommerceEnabled: isStagingSandbox(env) &&
+    database?.readyState === 1 && database?.name === 'afroeat_test',
+});
+
 module.exports = {
+  getMarketplaceCommerceStatus,
   isStripeTestKey,
   isStripeLiveKey,
   isStagingSandbox,

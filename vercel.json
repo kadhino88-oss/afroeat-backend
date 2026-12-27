@@ -21,5 +21,10 @@
       "path": "/api/payments/ledger/reconcile-daily",
       "schedule": "0 3 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "livraison/afroeat-recette-ui-20261227": false
+    }
+  }
 }
