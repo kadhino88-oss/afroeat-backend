@@ -1,0 +1,28 @@
+name: AfroEat Connect - audit lecture seule TEST
+on:
+  push:
+    branches: ['qa/connect-readonly-20261227']
+    paths: ['scripts/connect-readonly.cjs','.github/workflows/connect-readonly.yml']
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-connect-readonly-20261227
+  cancel-in-progress: false
+jobs:
+  read-only:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Attester le raccordement des seuls profils fictifs en TEST
+        env:
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: node scripts/connect-readonly.cjs

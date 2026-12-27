@@ -24,7 +24,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "livraison/afroeat-recette-ui-20261227": false
+      "livraison/afroeat-recette-ui-20261227": false,
+      "qa/connect-readonly-20261227": false
     }
   }
 }
