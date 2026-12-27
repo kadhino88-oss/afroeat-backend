@@ -10,6 +10,7 @@ const Order = require('../models/Order');
 const MenuItem = require('../models/MenuItem');
 const { isRevenueRecognizedOrder } = require('../utils/revenueRecognition');
 const { toPublicRestaurant } = require('../utils/publicRestaurant');
+const {withVerifiedDiscoveryLocation}=require('../utils/verifiedDiscoveryLocation');
 const { strictAfricanRestaurantQuery } = require('../utils/osmPlaces');
 
 const DEFAULT_PAGE = 1;
@@ -549,10 +550,10 @@ const getNearbyRestaurants = async (req, res) => {
 
     const withDistance = restaurants
       .map((restaurantDoc) => {
-        const restaurant =
+        const restaurant = withVerifiedDiscoveryLocation(
           typeof restaurantDoc.toObject === 'function'
             ? restaurantDoc.toObject({ virtuals: true })
-            : { ...restaurantDoc };
+            : { ...restaurantDoc });
 
         const coords = getRestaurantCoords(restaurant);
         if (!coords) return null;

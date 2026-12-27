@@ -1,5 +1,6 @@
 'use strict';
 const { isRestaurantOnlineOrderingEligible } = require('./runtimeEnvironment');
+const {withVerifiedDiscoveryLocation}=require('./verifiedDiscoveryLocation');
 
 // Projection publique d'un commerce : liste blanche explicite.
 // Jamais de donnée du propriétaire (e-mail, téléphone, rôle, statut, identité),
@@ -36,9 +37,9 @@ const toPublicMenuItem = (item) => {
 
 const toPublicRestaurant = (restaurantDoc, menuItems = [], extra = {}) => {
   if (!restaurantDoc) return null;
-  const restaurant = typeof restaurantDoc.toObject === 'function'
+  const restaurant = withVerifiedDiscoveryLocation(typeof restaurantDoc.toObject === 'function'
     ? restaurantDoc.toObject({ virtuals: false })
-    : restaurantDoc;
+    : restaurantDoc);
 
   const menus = (Array.isArray(menuItems) ? menuItems : []).map(toPublicMenuItem).filter(Boolean);
   const categories = [...new Set(menus.map((i) => String(i.category || '').trim()).filter(Boolean))];

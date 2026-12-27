@@ -37,11 +37,11 @@
     "name": "Le 224",
     "kind": "restaurant",
     "cuisine": "Cuisine ouest-africaine",
-    "address": "1 rue du Docteur Favre",
+    "address": "16 Place de l’Hôtel de Ville",
     "postcode": "74100",
     "city": "Annemasse",
     "country": "France",
-    "source": "https://www.cylex-locale.fr/entreprises/le-224-14233726.html",
+    "source": "https://le224.fr/",
     "verified": true
   },
   {
