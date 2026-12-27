@@ -1,0 +1,29 @@
+name: AfroEat - lien onboarding restaurant TEST
+on:
+  push:
+    branches: ['qa/connect-link-test-20261227']
+    paths: ['scripts/connect-link-qa.cjs','.github/workflows/connect-link-qa.yml']
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-connect-link-test-20261227
+  cancel-in-progress: false
+jobs:
+  recette:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Unique demande de lien pour le restaurant fictif du sandbox
+        env:
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: node scripts/connect-link-qa.cjs
