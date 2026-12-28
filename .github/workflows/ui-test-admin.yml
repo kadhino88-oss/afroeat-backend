@@ -1,43 +1,73 @@
-name: Compte admin de test pour l'interface (TEST)
-
-# Bouton manuel. Crée ou réinitialise admin-ui@afroeat.test dans la base de TEST, avec un mot de passe
-# aléatoire chiffré par la clé publique fournie (rien n'est affiché en clair).
+name: QA privée des justificatifs complémentaires — Mongo TEST
+# QA branch only. Default/main workflow remains untouched.
 on:
   workflow_dispatch:
     inputs:
-      public_key_b64:
-        description: "Clé publique RSA (PEM encodée en base64)"
+      expected_commit:
+        description: Exact reviewed QA commit SHA (40 hex)
         required: true
-
+        type: string
+      run_id:
+        description: Unique synthetic fixture ID (32 lowercase hex)
+        required: true
+        type: string
+      cleanup_only:
+        description: Only recover cleanup of the same synthetic fixture ID
+        required: true
+        default: false
+        type: boolean
 permissions:
   contents: read
-
+concurrency:
+  group: extra-verification-mongo-test
+  cancel-in-progress: false
 jobs:
-  ui-admin:
+  verification-mongo:
+    if: github.repository == 'kadhino88-oss/afroeat-backend' && github.ref == 'refs/heads/qa/verification-extra-db-20261229' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Checkout reviewed QA commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify immutable commit and synthetic run ID
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          QA_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$QA_RUN_ID" =~ ^[a-f0-9]{32}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test "$GITHUB_REF" = 'refs/heads/qa/verification-extra-db-20261229'
+      - name: Setup Node.js 22 without cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Vérifier que la base de test diffère de la vraie base
+          package-manager-cache: false
+      - name: Install locked dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+      - name: Execute guarded synthetic Mongo TEST only
+        timeout-minutes: 6
         env:
           TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
+          AFROEAT_ENV: staging
+          QA_VERIFICATION_DB_RECIPE: '1'
+          QA_VERIFICATION_RUN_ID: ${{ inputs.run_id }}
+          CLEANUP_INPUT: ${{ inputs.cleanup_only }}
         run: |
-          if [ -z "$TEST_MONGO_URI" ] || [ "$TEST_MONGO_URI" = "$PLACES_MONGO_URI" ]; then
-            echo "::error::TEST_MONGO_URI absent ou identique à la vraie base : refusé."
+          set -euo pipefail
+          if [ -z "$TEST_MONGO_URI" ]; then
+            echo "FAIL TEST_MONGO_URI_UNAVAILABLE"
             exit 1
           fi
-      - name: Créer le compte admin de test
-        env:
-          AFROEAT_ENV: staging
-          MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-          UI_PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
-        run: node scripts/create-ui-admin.js
+          if [ "$CLEANUP_INPUT" = true ]; then
+            export QA_VERIFICATION_CLEANUP_ONLY=1
+          elif [ "$CLEANUP_INPUT" != false ]; then
+            echo "FAIL INVALID_CLEANUP_INPUT"
+            exit 1
+          fi
+          node scripts/extra-verification-db-recette.cjs
