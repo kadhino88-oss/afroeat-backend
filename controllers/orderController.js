@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const {readCurrentOrder,stillOwnsOrder,orderActorFilter}=require('../utils/currentOrderAccess');
 const { isRestaurantOpenNow } = require('../utils/openingHours');
 const {
   normalizeIdempotencyKey,
@@ -462,6 +463,10 @@ const canTransitionStatus = (currentStatus, nextStatus, role, { selfDelivery = f
 
 const canAccessOrder = async (req, res, next) => {
   try {
+    if (!req.user?._id || !['admin', 'client', 'livreur', 'restaurant'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
+
     const { id } = req.params;
 
     if (!isValidObjectId(id)) {
@@ -482,8 +487,10 @@ const canAccessOrder = async (req, res, next) => {
 
     const isAdmin = req.user.role === 'admin';
     const isClientOwner =
+      req.user.role === 'client' &&
       order.user && order.user.toString() === req.user._id.toString();
     const isDeliveryPerson =
+      req.user.role === 'livreur' &&
       order.deliveryPerson &&
       order.deliveryPerson.toString() === req.user._id.toString();
     const isRestaurantOwner =
@@ -513,6 +520,10 @@ const canAccessOrder = async (req, res, next) => {
 
 const getOrders = async (req, res) => {
   try {
+    if (!req.user?._id || !['admin', 'client', 'livreur', 'restaurant'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
+
     const filter = {};
     const requestedStatus = normalizeString(req.query?.status);
     const requestedPaymentStatus = normalizeString(req.query?.paymentStatus);
@@ -558,7 +569,9 @@ const getOrders = async (req, res) => {
 
 const getOrdersByUser = async (req, res) => {
   try {
-    await expireStaleOrdersOpportunistically();
+    if (!req.user?._id || req.user.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
     const { userId } = req.params;
 
     if (!isValidObjectId(userId)) {
@@ -568,6 +581,7 @@ const getOrdersByUser = async (req, res) => {
       });
     }
 
+    await expireStaleOrdersOpportunistically();
     const orders = await populateOrder(
       Order.find({ user: userId }).sort({ createdAt: -1 })
     );
@@ -591,7 +605,9 @@ const getOrdersByUser = async (req, res) => {
 
 const getOrdersByRestaurant = async (req, res) => {
   try {
-    await expireStaleOrdersOpportunistically();
+    if (!req.user?._id || !['admin', 'restaurant'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
     const { restaurantId } = req.params;
 
     if (!isValidObjectId(restaurantId)) {
@@ -614,8 +630,7 @@ const getOrdersByRestaurant = async (req, res) => {
 
     if (
       req.user.role === 'restaurant' &&
-      restaurant.owner &&
-      restaurant.owner.toString() !== req.user._id.toString()
+      (!restaurant.owner || restaurant.owner.toString() !== req.user._id.toString())
     ) {
       return res.status(403).json({
         success: false,
@@ -623,6 +638,8 @@ const getOrdersByRestaurant = async (req, res) => {
       });
     }
 
+    // Background maintenance must never be triggered by an unauthorized request.
+    await expireStaleOrdersOpportunistically();
     const orders = await populateOrder(
       Order.find({ restaurant: restaurantId }).sort({ createdAt: -1 })
     );
@@ -646,7 +663,8 @@ const getOrdersByRestaurant = async (req, res) => {
 
 const getOrderById = async (req, res) => {
   try {
-    const order = await populateOrder(Order.findById(req.order._id));
+    const order = await readCurrentOrder(req,populateOrder);
+    if(!order)return res.status(403).json({success:false,message:'Accès refusé.'});
     const safeOrder = sanitizeOrderForResponse(order, req.user?.role);
 
     return res.status(200).json({
@@ -1127,7 +1145,7 @@ const updateOrderStatus = async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.order._id);
+    const order = await readCurrentOrder(req);
 
     if (!order) {
       return res.status(404).json({
@@ -1136,6 +1154,8 @@ const updateOrderStatus = async (req, res) => {
       });
     }
 
+    if(!canTransitionStatus(order.status,nextStatus,req.user.role,{selfDelivery:order.selfDelivery===true,pickup:order.fulfillment==='pickup'}))
+      return res.status(409).json({success:false,message:'Le statut de la commande a changé.'});
     const deliveryPayment = evaluateDeliveryPayment({
       nextStatus,
       paymentStatus: order.paymentStatus,
@@ -1150,6 +1170,7 @@ const updateOrderStatus = async (req, res) => {
       });
     }
 
+    order.$where={...orderActorFilter(req),status:order.status,paymentStatus:order.paymentStatus,paymentMethod:order.paymentMethod,selfDelivery:order.selfDelivery,fulfillment:order.fulfillment};
     order.status = nextStatus;
 
     if (deliveryPayment.cashPaymentCollected) {
@@ -1184,7 +1205,12 @@ const updateOrderStatus = async (req, res) => {
         : note,
     });
 
-    await order.save();
+    if(!await stillOwnsOrder(req,order))return res.status(403).json({success:false,message:'Accès refusé.'});
+    try { await order.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'La commande a changé.'});
+      throw error;
+    }
+    delete order.$where;
 
     if (nextStatus === 'Livrée') {
       try {
@@ -1222,7 +1248,7 @@ const updateOrderStatus = async (req, res) => {
       },
     }).catch(() => {});
 
-    const updatedOrder = await populateOrder(Order.findById(order._id));
+    const updatedOrder = await readCurrentOrder(req,populateOrder);
     const safeOrder = sanitizeOrderForResponse(updatedOrder, req.user?.role);
 
     return res.status(200).json({
@@ -1242,6 +1268,9 @@ const updateOrderStatus = async (req, res) => {
 
 const assignDriverToOrder = async (req, res) => {
   try {
+    const current=await readCurrentOrder(req);
+    if(!current)return res.status(403).json({success:false,message:'Accès refusé.'});
+    req.order=current;
     const { deliveryPerson } = req.body;
 
     if (!deliveryPerson || !isValidObjectId(deliveryPerson)) {
@@ -1281,7 +1310,8 @@ const assignDriverToOrder = async (req, res) => {
 
     const previousCourierId = req.order.deliveryPerson || null;
     if (previousCourierId?.toString() === courier._id.toString()) {
-      const currentOrder = await populateOrder(Order.findById(req.order._id));
+      const currentOrder = await readCurrentOrder(req,populateOrder);
+      if(!currentOrder||String(currentOrder.deliveryPerson?._id||currentOrder.deliveryPerson)!==String(courier._id))return res.status(409).json({success:false,message:'La commande ou son livreur a changé.'});
       return res.status(200).json({
         success: true,
         duplicate: true,
@@ -1290,8 +1320,9 @@ const assignDriverToOrder = async (req, res) => {
       });
     }
 
+    if(!await stillOwnsOrder(req,req.order))return res.status(403).json({success:false,message:'Accès refusé.'});
     const order = await Order.findOneAndUpdate(
-      buildManualDeliveryAssignmentFilter(req.order._id, previousCourierId),
+      {...buildManualDeliveryAssignmentFilter(req.order._id, previousCourierId),...orderActorFilter(req)},
       {
         $set: { deliveryPerson: courier._id },
         $push: {
@@ -1308,8 +1339,7 @@ const assignDriverToOrder = async (req, res) => {
     );
 
     if (!order) {
-      const currentOrder = await Order.findById(req.order._id)
-        .select('deliveryPerson status selfDelivery');
+      const currentOrder = await readCurrentOrder(req);
 
       if (!currentOrder) {
         return res.status(404).json({
@@ -1323,7 +1353,8 @@ const assignDriverToOrder = async (req, res) => {
         !['Livrée', 'Annulée'].includes(currentOrder.status) &&
         currentOrder.selfDelivery !== true
       ) {
-        const populatedOrder = await populateOrder(Order.findById(req.order._id));
+        const populatedOrder = await readCurrentOrder(req,populateOrder);
+        if(!populatedOrder||String(populatedOrder.deliveryPerson?._id||populatedOrder.deliveryPerson)!==String(courier._id))return res.status(409).json({success:false,message:'La commande ou son livreur a changé.'});
         return res.status(200).json({
           success: true,
           duplicate: true,
@@ -1348,7 +1379,7 @@ const assignDriverToOrder = async (req, res) => {
       },
     }).catch(() => {});
 
-    const updatedOrder = await populateOrder(Order.findById(order._id));
+    const updatedOrder = await readCurrentOrder(req,populateOrder);
     const safeOrder = sanitizeOrderForResponse(updatedOrder, req.user?.role);
 
     return res.status(200).json({
@@ -1368,7 +1399,8 @@ const assignDriverToOrder = async (req, res) => {
 
 const getOrderTracking = async (req, res) => {
   try {
-    const order = await populateOrder(Order.findById(req.order._id));
+    const order = await readCurrentOrder(req,populateOrder);
+    if(!order)return res.status(403).json({success:false,message:'Accès refusé.'});
     const safeOrder = sanitizeOrderForResponse(order, req.user?.role);
 
     return res.status(200).json({
@@ -1416,7 +1448,9 @@ const updateDriverLocation = async (req, res) => {
     }
 
     const rawCoordinates = req.body?.driverLocation || req.body;
-    const safeDriverLocation = normalizeCoordinates(rawCoordinates);
+    const gpsNumber = x => typeof x==='number'||(typeof x==='string'&&/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(x.trim()));
+    const validTypes = gpsNumber(rawCoordinates?.lat??rawCoordinates?.latitude)&&gpsNumber(rawCoordinates?.lng??rawCoordinates?.longitude);
+    const safeDriverLocation = validTypes ? normalizeCoordinates(rawCoordinates) : null;
 
     if (!safeDriverLocation) {
       return res.status(400).json({
@@ -1425,7 +1459,7 @@ const updateDriverLocation = async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.order._id);
+    const order = await readCurrentOrder(req);
 
     if (!order) {
       return res.status(404).json({
@@ -1434,6 +1468,8 @@ const updateDriverLocation = async (req, res) => {
       });
     }
 
+    if(!DELIVERY_FLOW_STATUSES.includes(order.status))return res.status(409).json({success:false,message:'Le statut de la commande a changé.'});
+    order.$where={...orderActorFilter(req),status:order.status};
     syncTrackingLocations(order, safeDriverLocation);
     pushStatusHistoryEntry(order, {
       status: order.status,
@@ -1442,9 +1478,11 @@ const updateDriverLocation = async (req, res) => {
       note: 'Position GPS mise à jour',
     });
 
-    await order.save();
-
-    const updatedOrder = await populateOrder(Order.findById(order._id));
+    try { await order.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'La commande a changé.'});
+      throw error;
+    }
+    const updatedOrder = await readCurrentOrder(req,populateOrder);
     const safeOrder = sanitizeOrderForResponse(updatedOrder, req.user?.role);
 
     return res.status(200).json({

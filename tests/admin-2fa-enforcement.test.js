@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 process.env.JWT_SECRET = 'x'.repeat(48);
 
 const User = require('../models/User');
+const {sessionRevocations}=require('../utils/sessionRevocations');
+test.beforeEach(t => { t.mock.method(sessionRevocations,'isRevoked',async()=>false); });
 const { protect } = require('../middleware/authMiddleware');
 const { generateToken } = require('../controllers/userController');
 const {

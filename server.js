@@ -4,6 +4,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { createAuthLimiter } = require('./middleware/sharedAuthRateLimit');
 const mongoSanitize = require('express-mongo-sanitize');
 const hpp = require('hpp');
 
@@ -188,7 +189,7 @@ const globalLimiter = rateLimit({
   },
 });
 
-const authLimiter = rateLimit({
+const authLimiter = createAuthLimiter('auth-ip', {
   windowMs: 15 * 60 * 1000,
   max: isProduction ? 10 : 100,
   standardHeaders: true,
@@ -198,7 +199,7 @@ const authLimiter = rateLimit({
     success: false,
     message: 'Trop de tentatives. Réessaie dans 15 minutes.',
   },
-});
+}, { isProduction });
 
 const orderLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,

@@ -1,5 +1,6 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const { createAuthLimiter } = require('../middleware/sharedAuthRateLimit');
 
 const router = express.Router();
 
@@ -91,10 +92,18 @@ router.patch('/errors/:id/resolve', monitoring.resolveError);
 
 // Double authentification de l'administrateur connecté.
 const twoFactor = require('../controllers/twoFactorController');
+const adminTwoFactorLimiter = createAuthLimiter('admin-2fa-change', {
+  windowMs: 5 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 5 : 50,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: req => String(req.user?._id || req.user?.id || ''),
+  message: { success: false, message: 'Trop de tentatives. Réessaie dans quelques minutes.' },
+});
 router.get('/2fa/status', twoFactor.status);
-router.post('/2fa/setup', twoFactor.setup);
-router.post('/2fa/enable', twoFactor.enable);
-router.post('/2fa/disable', twoFactor.disable);
+router.post('/2fa/setup', adminTwoFactorLimiter, twoFactor.setup);
+router.post('/2fa/enable', adminTwoFactorLimiter, twoFactor.enable);
+router.post('/2fa/disable', adminTwoFactorLimiter, twoFactor.disable);
 
 /**
  * Dashboard

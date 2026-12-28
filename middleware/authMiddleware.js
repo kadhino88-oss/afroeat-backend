@@ -1,5 +1,7 @@
 const { isAdminTwoFactorEnforced, isTwoFactorEnrolmentPath } = require('../utils/adminTwoFactorPolicy');
 const jwt = require('jsonwebtoken');
+const {isAdminOriginAllowed}=require('../utils/adminOrigin');
+const {isCanonical,isRevocablePayload,sessionRevocations}=require('../utils/sessionRevocations');
 const User = require('../models/User');
 
 const normalizeString = (value) => String(value || '').trim();
@@ -190,10 +192,11 @@ const protect = async (req, res, next) => {
       });
     }
 
+    if (!isCanonical(token)) return res.status(401).json({success:false,message:'Token invalide.'});
     let decoded = null;
 
     try {
-      decoded = jwt.verify(token, getJwtSecret());
+      decoded = jwt.verify(token, getJwtSecret(), {algorithms:['HS256']});
     } catch (error) {
       return res.status(401).json({
         success: false,
@@ -201,12 +204,16 @@ const protect = async (req, res, next) => {
       });
     }
 
-    if (!decoded?.id || !isSessionTokenPayload(decoded)) {
+    if (!isRevocablePayload(decoded) || !isSessionTokenPayload(decoded)) {
       return res.status(401).json({
         success: false,
         message: 'Token invalide.',
       });
     }
+
+    try {
+      if (await sessionRevocations.isRevoked(token,decoded)) return res.status(401).json({success:false,message:'Session expirée, reconnecte-toi.'});
+    } catch { return res.status(503).json({success:false,message:'Service temporairement indisponible.'}); }
 
     const user = await User.findById(decoded.id).select(
       [
@@ -247,7 +254,12 @@ const protect = async (req, res, next) => {
     }
 
     // Session ouverte avant le dernier changement de mot de passe : refusée.
-    if (user.passwordChangedAt && decoded.iat && decoded.iat < Math.floor(user.passwordChangedAt.getTime() / 1000)) {
+    const revision = user.passwordChangedAt == null ? 0 : user.passwordChangedAt instanceof Date ? user.passwordChangedAt.getTime() : NaN;
+    // Millisecond revision for new sessions; conservative fallback for historical second-resolution JWTs.
+    const staleRevision = !Number.isSafeInteger(revision) || revision < 0 || (decoded.pwdv !== undefined
+      ? !Number.isSafeInteger(decoded.pwdv) || decoded.pwdv !== revision
+      : revision > 0 && (!Number.isSafeInteger(decoded.iat) || decoded.iat * 1000 < revision));
+    if (staleRevision) {
       return res.status(401).json({
         success: false,
         message: 'Session expirée, reconnecte-toi.',
@@ -277,6 +289,11 @@ const protect = async (req, res, next) => {
       });
     }
 
+    // Apply the same admin-only origin policy to every protected admin request, not only /api/admin.
+    if (user.role === 'admin' && !isAdminOriginAllowed(req.headers?.origin)) {
+      return res.status(403).json({success:false,code:'ADMIN_ORIGIN_REQUIRED',message:'Accès refusé.'});
+    }
+
     // 2FA obligatoire pour les admins après la date limite (voir utils/adminTwoFactorPolicy.js).
     if (
       user.role === 'admin' &&
@@ -297,7 +314,7 @@ const protect = async (req, res, next) => {
 
     return next();
   } catch (error) {
-    console.error('AUTH MIDDLEWARE ERROR =>', error);
+    console.error('AUTH MIDDLEWARE ERROR');
 
     return res.status(500).json({
       success: false,
@@ -306,8 +323,24 @@ const protect = async (req, res, next) => {
   }
 };
 
+const logoutSession = async (req,res) => {
+  res.setHeader('Cache-Control','no-store');
+  const token = extractBearerToken(req.headers?.authorization);
+  let decoded;
+  try {
+    if (!isCanonical(token)) throw Error('INVALID_SESSION');
+    decoded = jwt.verify(token,getJwtSecret(),{algorithms:['HS256']});
+    if (!isSessionTokenPayload(decoded) || !isRevocablePayload(decoded)) throw Error('INVALID_SESSION');
+  } catch { return res.status(401).json({success:false,message:'Token invalide ou expiré.'}); }
+  try {
+    await sessionRevocations.revoke(token,decoded);
+    return res.status(204).end();
+  } catch { return res.status(503).json({success:false,message:'Déconnexion serveur non confirmée. Réessaie.'}); }
+};
+
 module.exports = {
   protect,
+  logoutSession,
   getJwtSecret,
   extractBearerToken,
   extractTokenFromCookies,

@@ -2,9 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSavedCardController, toPublicCard, safeStripeMessage } = require('../controllers/savedCardController');
+const { createSavedCardController: makeController, toPublicCard, safeStripeMessage } = require('../controllers/savedCardController');
 
 const USER_ID = '650000000000000000000001';
+const createSavedCardController = opts => makeController({ expectedLivemode: false, ...opts });
+const stripeCustomer = (id, extra = {}) => ({ id, livemode: false, metadata: { userId: USER_ID, platform: 'afroeat' }, invoice_settings: { default_payment_method: 'pm_default1' }, ...extra });
+const missingCustomer = (extra = {}) => Object.assign(new Error('redacted synthetic missing'), { type: 'StripeInvalidRequestError', code: 'resource_missing', param: 'id', ...extra });
 
 const makeRes = () => {
   const res = { statusCode: 200, body: null };
@@ -20,7 +23,8 @@ const makeUserModel = (initial = {}) => {
     findById: () => ({
       select: async () => ({ _id: USER_ID, email: 'a@b.ch', name: 'Awa', stripeCustomerId: state.stripeCustomerId }),
     }),
-    findOneAndUpdate: async (_filter, update) => {
+    findOneAndUpdate: async (filter, update, options) => {
+      state.filter = filter; state.options = options;
       if (state.raceWinner) { state.stripeCustomerId = state.raceWinner; return null; }
       state.stripeCustomerId = update.stripeCustomerId;
       return { _id: USER_ID, stripeCustomerId: update.stripeCustomerId };
@@ -41,9 +45,9 @@ const makeStripe = (overrides = {}) => {
   const stripe = {
     calls,
     customers: {
-      create: async (args) => { calls.push(['customers.create', args]); return { id: 'cus_new' }; },
+      create: async (args, opts) => { calls.push(['customers.create', args, opts]); return stripeCustomer('cus_new'); },
       del: async (id) => { calls.push(['customers.del', id]); return {}; },
-      retrieve: async () => ({ id: 'cus_mine', invoice_settings: { default_payment_method: 'pm_default1' } }),
+      retrieve: async (id) => stripeCustomer(id),
       update: async (id, args) => { calls.push(['customers.update', id, args]); return {}; },
     },
     paymentMethods: {
@@ -148,13 +152,13 @@ test('setup-intent : réutilise le client existant (aucune création)', async ()
   assert.equal(stripe.calls.some(([name]) => name === 'customers.create'), false);
 });
 
-test('setup-intent : course entre deux requêtes → un seul client conservé, doublon supprimé', async () => {
+test('setup-intent : course entre deux requêtes → vérifie le gagnant, ne supprime jamais un client', async () => {
   const stripe = makeStripe();
   const users = makeUserModel({ raceWinner: 'cus_winner' });
   const controller = createSavedCardController({ stripe, User: users });
   const res = await run(controller, 'createCardSetupIntent', { body: { consentAccepted: true } });
   assert.equal(res.statusCode, 200);
-  assert.ok(stripe.calls.some(([name, id]) => name === 'customers.del' && id === 'cus_new'));
+  assert.equal(stripe.calls.some(([name]) => name === 'customers.del'), false);
   assert.equal(stripe.calls.find(([name]) => name === 'setupIntents.create')[1].customer, 'cus_winner');
 });
 
@@ -291,10 +295,10 @@ test('toPublicCard : valeurs par défaut sûres', () => {
   });
 });
 
-test('journal : le message Stripe est conservé mais toute clé est masquée', () => {
+test('journal : le message Stripe libre est entièrement masqué', () => {
   assert.equal(
     safeStripeMessage({ raw: { message: 'Invalid URL: x. Key sk_test_ABC123def used' } }),
-    'Invalid URL: x. Key sk_test_*** used'
+    '[masqué]'
   );
   assert.equal(safeStripeMessage(null), '');
 });
@@ -312,4 +316,68 @@ test('setup-session web : devise configurable, valeur invalide ignorée', async 
       'createCardSetupSession', { body: { consentAccepted: true } });
     assert.equal(bad.calls.find(([n]) => n === 'checkout.sessions.create')[1].currency, 'chf');
   });
+});
+
+
+test('référence Stripe disparue : GET lecture seule puis Setup Session répare exactement avec consentement', async () => {
+  await withEnv({ PUBLIC_WEB_URL: 'https://afroeat.app' }, async () => {
+    const users = makeUserModel({ stripeCustomerId: 'cus_stale' });
+    const stripe = makeStripe();
+    let listCalls=0;
+    stripe.customers.retrieve = async id => { if(id==='cus_stale') throw missingCustomer(); return stripeCustomer(id); };
+    stripe.paymentMethods.list=async()=>{ listCalls++;return {data:[]}; };
+    const controller=createSavedCardController({stripe,User:users});
+    const listing=await run(controller,'listSavedCards');
+    assert.deepEqual(listing.body,{success:true,cards:[],defaultPaymentMethod:null,cardSetupStatus:'relink_required'});
+    assert.equal(listCalls,0); assert.equal(stripe.calls.length,0); assert.equal(users.state.filter,undefined);
+    const rejected=await run(controller,'createCardSetupSession',{body:{consentAccepted:false}});
+    assert.equal(rejected.statusCode,400); assert.equal(stripe.calls.length,0);
+    const setup=await run(controller,'createCardSetupSession',{body:{consentAccepted:true}});
+    assert.equal(setup.statusCode,200); assert.equal(users.state.stripeCustomerId,'cus_new');
+    assert.deepEqual(users.state.filter,{_id:USER_ID,stripeCustomerId:'cus_stale'});
+    assert.deepEqual(users.state.options.writeConcern,{w:'majority'});
+    const create=stripe.calls.find(c=>c[0]==='customers.create');
+    assert.deepEqual(create[1],{metadata:{userId:USER_ID,platform:'afroeat'}});
+    assert.match(create[2].idempotencyKey,/^afroeat-customer-[a-f0-9]{64}$/);
+    assert.equal(stripe.calls.find(c=>c[0]==='checkout.sessions.create')[1].customer,'cus_new');
+    assert.equal(stripe.calls.some(c=>c[0]==='customers.del'),false);
+  });
+});
+
+test('foreign, legacy metadata absente, mauvais mode et tombstone : aucune liste carte ni mutation', async()=>{
+  for(const customer of [stripeCustomer('cus_mine',{metadata:{userId:'other',platform:'afroeat'}}), stripeCustomer('cus_mine',{metadata:{}}), stripeCustomer('cus_mine',{livemode:true}), {id:'cus_mine',deleted:true}, stripeCustomer('cus_another')]) {
+    const stripe=makeStripe(); stripe.customers.retrieve=async()=>customer;
+    let secondary=0;stripe.paymentMethods.list=async()=>{secondary++;return{data:[]}};stripe.paymentMethods.retrieve=async()=>{secondary++;return card('pm_other001')};
+    const controller=createSavedCardController({stripe,User:makeUserModel({stripeCustomerId:'cus_mine'})});
+    for(const [name,input] of [['listSavedCards',{}],['createCardSetupIntent',{body:{consentAccepted:true}}],['setDefaultSavedCard',{params:{paymentMethodId:'pm_other001'}}],['removeSavedCard',{params:{paymentMethodId:'pm_other001'}}]]) {
+      const res=await run(controller,name,input);assert.equal(res.statusCode,409);assert.equal(res.body.code,'CARD_CUSTOMER_UNVERIFIED');
+    }
+    assert.equal(secondary,0);assert.equal(stripe.calls.length,0);
+  }
+});
+
+test('errors Stripe non exactes (404 générique, param étranger, auth, réseau) : jamais de création de remplacement',async()=>{
+  for(const error of [missingCustomer({param:'payment_method'}),missingCustomer({type:'StripeAPIError'}),Object.assign(new Error('404'),{statusCode:404}),Object.assign(new Error('auth'),{type:'StripeAuthenticationError'}),new Error('timeout')]){
+    const stripe=makeStripe();stripe.customers.retrieve=async()=>{throw error;};const users=makeUserModel({stripeCustomerId:'cus_stale'});
+    const res=await run(createSavedCardController({stripe,User:users}),'createCardSetupIntent',{body:{consentAccepted:true}});
+    assert.equal(res.statusCode,502);assert.equal(stripe.calls.length,0);assert.equal(users.state.stripeCustomerId,'cus_stale');
+  }
+});
+
+test('CAS perdu : le gagnant étranger est refusé, aucun client supprimé ni SetupIntent',async()=>{
+  const stripe=makeStripe(); stripe.customers.retrieve=async id=>stripeCustomer(id,{metadata:{userId:'other',platform:'afroeat'}});
+  const controller=createSavedCardController({stripe,User:makeUserModel({raceWinner:'cus_winner'})});
+  const res=await run(controller,'createCardSetupIntent',{body:{consentAccepted:true}});assert.equal(res.statusCode,409);
+  assert.deepEqual(stripe.calls.map(c=>c[0]),['customers.create']);
+});
+
+test('configuration déconnectée : état UI explicite et aucun setup',async()=>{
+  const stripe=makeStripe();const controller=createSavedCardController({stripe,User:makeUserModel(),setupEnabled:false});
+  const list=await run(controller,'listSavedCards');assert.equal(list.body.cardSetupStatus,'unavailable');
+  const denied=await run(controller,'createCardSetupIntent',{body:{consentAccepted:true}});assert.equal(denied.statusCode,503);assert.equal(denied.body.code,'CARD_SETUP_UNAVAILABLE');assert.equal(stripe.calls.length,0);
+});
+
+test('scope Stripe : carte retournée avec propriétaire différent jamais exposée',async()=>{
+  const stripe=makeStripe();stripe.paymentMethods.list=async()=>({data:[card('pm_other001'),card('pm_foreign01',{customer:'cus_foreign'})]});
+  const res=await run(createSavedCardController({stripe,User:makeUserModel({stripeCustomerId:'cus_mine'})}),'listSavedCards');assert.deepEqual(res.body.cards.map(c=>c.id),['pm_other001']);
 });

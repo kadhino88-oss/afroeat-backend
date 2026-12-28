@@ -699,8 +699,9 @@ const updateRestaurant = async (req, res) => {
     }
 
     const updatedRestaurant = await populateRestaurantQuery(
-      Restaurant.findByIdAndUpdate(id, payload, { new: true, runValidators: true })
+      Restaurant.findOneAndUpdate({ _id:id, ...(req.user?.role === 'admin' ? {} : {owner:req.user._id}) }, payload, { new: true, runValidators: true })
     );
+    if (!updatedRestaurant) return res.status(403).json({success:false,message:"Vous n'avez pas accès à ce restaurant."});
     const enrichedRestaurant = await enrichRestaurant(updatedRestaurant);
     return res.status(200).json({ success: true, message: 'Restaurant mis à jour avec succès.', restaurant: enrichedRestaurant });
   } catch (error) {
@@ -722,7 +723,8 @@ const deleteRestaurant = async (req, res) => {
     if (!canManageRestaurant(req, restaurant)) {
       return res.status(403).json({ success: false, message: "Vous n'avez pas accès à ce restaurant." });
     }
-    await Restaurant.findByIdAndDelete(id);
+    const removed = await Restaurant.findOneAndDelete({ _id:id, ...(req.user?.role === 'admin' ? {} : {owner:req.user._id}) });
+    if (!removed) return res.status(403).json({success:false,message:"Vous n'avez pas accès à ce restaurant."});
     return res.status(200).json({ success: true, message: 'Restaurant supprimé avec succès.' });
   } catch (error) {
     return respondWithInternalError(req, res, { scope: 'DELETE RESTAURANT ERROR =>', error, message: 'Impossible de supprimer le restaurant.' });
