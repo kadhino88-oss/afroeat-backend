@@ -15,7 +15,8 @@ const REQUIRED_KINDS = {
   restaurant: ['identity', 'business_registration'],
 };
 
-const ALL_KINDS = ['identity', 'work_permit', 'business_registration'];
+const { EXTRA_KINDS } = require('./extraVerificationPolicy');
+const ALL_KINDS = ['identity', 'work_permit', 'business_registration', ...EXTRA_KINDS];
 
 const getRequiredKinds = (role) => REQUIRED_KINDS[String(role || '').toLowerCase()] || [];
 

@@ -27,6 +27,9 @@ const {
 } = require('../controllers/partnerApplicationController');
 
 const {
+  createExtraRequest,
+  listExtraRequests,
+  revokeExtraRequest,
   listDocuments: listVerificationDocuments,
   getDocumentFile: getVerificationDocumentFile,
   reviewDocument: reviewVerificationDocument,
@@ -176,6 +179,9 @@ router.get('/orders/:id', getAdminOrderById);
  */
 // Pièces justificatives des partenaires (fichiers chiffrés, consultations tracées).
 router.get('/verification', listVerificationDocuments);
+router.post('/verification/requests', createExtraRequest);
+router.get('/verification/requests/:userId', listExtraRequests);
+router.post('/verification/requests/revoke', revokeExtraRequest);
 router.get('/verification/:id/file', getVerificationDocumentFile);
 router.patch('/verification/:id', reviewVerificationDocument);
 

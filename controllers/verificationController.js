@@ -1,6 +1,9 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const {randomUUID}=require('node:crypto');
+const VerificationExtraRequest=require('../models/VerificationExtraRequest');
+const {EXTRA_KINDS,validRequest,requestId,extraRequestsEnabled,activeExtraRequest}=require('../utils/extraVerificationPolicy');
 const User = require('../models/User');
 const VerificationDocument = require('../models/VerificationDocument');
 const VerificationFile = require('../models/VerificationFile');
@@ -62,14 +65,20 @@ const notConfigured = (res) =>
 
 /** GET /api/verification/me — pièces demandées et état de chacune. */
 const getMyVerification = async (req, res) => {
+  res.set('Cache-Control','no-store');
   try {
     const required = getRequiredKinds(req.user.role);
     const documents = latestByKind(
       await VerificationDocument.find({ user: req.user._id }).sort({ createdAt: -1 })
     );
+    const extraRequests=extraRequestsEnabled() ? (await VerificationExtraRequest.find({user:req.user._id,role:req.user.role,revokedAt:null,expiresAt:{$gt:new Date()}}).select('user role kind activityCountry activityStatus expiresAt revokedAt requestVersion').lean())
+      .filter(request=>activeExtraRequest(request,req.user,request.kind))
+      .map(({kind,activityCountry,activityStatus,expiresAt})=>({kind,activityCountry,activityStatus,expiresAt})) : [];
     return res.json({
       success: true,
       available: isDocumentEncryptionConfigured(),
+      extraRequests,
+      extraRequestsEnabled:extraRequestsEnabled()&&isDocumentEncryptionConfigured(),
       required,
       documents: documents.map(toPublicDocument),
       verified: isFullyApproved(req.user.role, documents),
@@ -83,11 +92,14 @@ const getMyVerification = async (req, res) => {
 
 /** POST /api/verification/documents — { kind, dataUrl, consent: true }. */
 const uploadMyDocument = async (req, res) => {
+  let extraLock=null;
   try {
     if (!isDocumentEncryptionConfigured()) return notConfigured(res);
 
     const kind = String(req.body?.kind || '').trim();
-    if (!getRequiredKinds(req.user.role).includes(kind)) {
+    const requiredKind = getRequiredKinds(req.user.role).includes(kind);
+    const extraKind = extraRequestsEnabled() && EXTRA_KINDS.includes(kind);
+    if (!requiredKind && !extraKind) {
       return res.status(400).json({ success: false, code: 'DOCUMENT_KIND', message: 'Type de document non demandé.' });
     }
     if (req.body?.consent !== true) {
@@ -107,6 +119,16 @@ const uploadMyDocument = async (req, res) => {
       });
     }
 
+    if(extraKind) {
+      const now=new Date(), id=requestId(req.user._id,kind), token=randomUUID();
+      const request=await VerificationExtraRequest.findById(id).lean();
+      if(!activeExtraRequest(request,req.user,kind,now)) return res.status(403).json({success:false,code:'DOCUMENT_NOT_REQUESTED',message:'Cette pièce complémentaire n’a pas été demandée ou la demande a expiré.'});
+      // Native atomic _id update serializes uploads and rechecks expiry/ownership.
+      const locked=await VerificationExtraRequest.findOneAndUpdate({_id:id,user:req.user._id,role:req.user.role,kind,activityCountry:request.activityCountry,activityStatus:request.activityStatus,requestVersion:request.requestVersion,revokedAt:null,expiresAt:{$gt:now},lockUntil:{$lte:now}},
+        {$set:{lockToken:token,lockUntil:new Date(now.getTime()+15*60*1000)}},{new:true});
+      if(!locked) return res.status(409).json({success:false,code:'DOCUMENT_REQUEST_BUSY',message:'Une autre opération est en cours.'});
+      extraLock={id,token};
+    }
     const previous = await VerificationDocument.find({ user: req.user._id, kind });
     if (previous.some((doc) => doc.status === 'approved')) {
       return res.status(409).json({
@@ -145,8 +167,10 @@ const uploadMyDocument = async (req, res) => {
 
     return res.status(201).json({ success: true, document: toPublicDocument(document) });
   } catch (error) {
-    console.error('Upload verification document error:', error.message);
+    console.error('VERIFICATION_UPLOAD_FAILED');
     return res.status(500).json({ success: false, message: 'Erreur serveur.' });
+  } finally {
+    if(extraLock) await VerificationExtraRequest.updateOne({_id:extraLock.id,lockToken:extraLock.token},{$set:{lockUntil:new Date(0),lockToken:''}}).catch(()=>console.error('VERIFICATION_LOCK_RELEASE_FAILED'));
   }
 };
 
@@ -206,6 +230,7 @@ const listDocuments = async (req, res) => {
     );
     return res.json({
       success: true,
+      extraRequestsEnabled: extraRequestsEnabled()&&isDocumentEncryptionConfigured(),
       items: documents.map((doc) => ({
         ...toPublicDocument(doc),
         fileAvailable: fileIds.has(String(doc._id)),
@@ -279,7 +304,7 @@ const reviewDocument = async (req, res) => {
 
     const owner = await User.findById(document.user);
     let verified = false;
-    if (owner && decision === 'approved') {
+    if (owner && decision === 'approved' && getRequiredKinds(owner.role).includes(document.kind)) {
       const all = await VerificationDocument.find({ user: owner._id });
       const approved = (kind) => all.some((doc) => doc.kind === kind && doc.status === 'approved');
       verified = isFullyApproved(owner.role, all);
@@ -324,7 +349,75 @@ const reviewDocument = async (req, res) => {
   }
 };
 
+/** Admin explicitly requests one conditional document; no approval or legal classification implied. */
+const createExtraRequest=async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try {
+    if(!extraRequestsEnabled()||!isDocumentEncryptionConfigured()) return res.status(503).json({success:false,code:'EXTRA_REQUESTS_DISABLED',message:'Demandes complémentaires non activées.'});
+    if(req.user?.role!=='admin') return res.status(403).json({success:false,message:'Accès refusé.'});
+    const {userId,kind,activityCountry,activityStatus,confirm}=req.body||{};
+    if(typeof userId!=='string'||!/^[a-f0-9]{24}$/i.test(userId)||confirm!==true) return res.status(400).json({success:false,message:'Demande non confirmée.'});
+    const owner=await User.findById(userId).select('_id role accountStatus');
+    if(!owner||['deleted','suspended','rejected'].includes(owner.accountStatus)||!validRequest({role:owner.role,status:activityStatus,country:activityCountry,kind})) return res.status(400).json({success:false,message:'Pièce non applicable au pays et statut indiqués.'});
+    if(await VerificationDocument.exists({user:owner._id,kind,status:{$in:['pending','approved']}})) return res.status(409).json({success:false,message:'Une pièce est déjà en attente ou validée.'});
+    const id=requestId(owner._id,kind),now=new Date();
+    // No request without durable admin audit; no free-text/PII in request metadata.
+    const audited=await createAuditLog({adminId:req.user._id,action:'request_extra_verification_document',targetType:owner.role==='livreur'?'driver':'user',targetId:owner._id,details:'Demande explicite de justificatif complémentaire.',metadata:{kind,activityCountry,activityStatus}});
+    if(!audited)return res.status(503).json({success:false,message:'Impossible de tracer la demande.'});
+    // TTL provisioned before collecting any extra request. Existing file TTL remains unchanged.
+    await VerificationExtraRequest.createIndexes();
+    try{
+      await VerificationExtraRequest.findOneAndUpdate({_id:id,$or:[{expiresAt:{$lte:now}},{revokedAt:{$ne:null}}],lockUntil:{$lte:now}},
+        {$set:{user:owner._id,role:owner.role,kind,activityCountry,activityStatus,requestedBy:req.user._id,requestVersion:randomUUID(),expiresAt:expiryAfterDays(PENDING_RETENTION_DAYS),revokedAt:null,revokedBy:null,lockUntil:new Date(0),lockToken:''}}, {upsert:true,runValidators:true,new:true});
+    }catch(error){if(error?.code===11000)return res.status(409).json({success:false,message:'Une demande active existe déjà.'});throw error;}
+    return res.status(201).json({success:true,kind});
+  }catch{console.error('VERIFICATION_EXTRA_REQUEST_FAILED');return res.status(503).json({success:false,message:'Demande temporairement indisponible.'});}
+};
+
+/** Admin lists only active supplementary requests for a single known partner. */
+const listExtraRequests=async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try {
+    if(req.user?.role!=='admin')return res.status(403).json({success:false,message:'Accès refusé.'});
+    if(!extraRequestsEnabled())return res.status(503).json({success:false,message:'Demandes complémentaires non activées.'});
+    const userId=req.params?.userId;
+    if(typeof userId!=='string'||!/^[a-f0-9]{24}$/i.test(userId))return res.status(400).json({success:false,message:'Partenaire inconnu.'});
+    const owner=await User.findById(userId).select('_id role');
+    if(!owner||!['restaurant','livreur'].includes(owner.role))return res.status(404).json({success:false,message:'Partenaire inconnu.'});
+    const now=new Date();
+    const records=await VerificationExtraRequest.find({user:owner._id,role:owner.role,revokedAt:null,expiresAt:{$gt:now}})
+      .select('user role kind activityCountry activityStatus expiresAt revokedAt requestVersion').limit(EXTRA_KINDS.length).lean();
+    return res.json({success:true,items:records.filter(r=>activeExtraRequest(r,owner,r.kind,now)).map(({kind,activityCountry,activityStatus,expiresAt,requestVersion})=>({kind,activityCountry,activityStatus,expiresAt,requestVersion}))});
+  }catch{console.error('VERIFICATION_EXTRA_LIST_FAILED');return res.status(503).json({success:false,message:'Liste indisponible.'});}
+};
+
+/** Revocation stops future uploads, never deletes or changes an existing document or review. */
+const revokeExtraRequest=async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try {
+    if(req.user?.role!=='admin')return res.status(403).json({success:false,message:'Accès refusé.'});
+    if(!extraRequestsEnabled())return res.status(503).json({success:false,message:'Demandes complémentaires non activées.'});
+    const {userId,kind,requestVersion,confirm}=req.body||{};
+    if(typeof userId!=='string'||!/^[a-f0-9]{24}$/i.test(userId)||!EXTRA_KINDS.includes(kind)||typeof requestVersion!=='string'||!/^[a-f0-9-]{36}$/.test(requestVersion)||confirm!==true)return res.status(400).json({success:false,message:'Retrait non confirmé.'});
+    const owner=await User.findById(userId).select('_id role');
+    if(!owner||!['restaurant','livreur'].includes(owner.role))return res.status(404).json({success:false,message:'Partenaire inconnu.'});
+    const now=new Date(),id=requestId(owner._id,kind);
+    const existing=await VerificationExtraRequest.findById(id).lean();
+    if(!activeExtraRequest(existing,owner,kind,now)||existing.requestVersion!==requestVersion)return res.status(409).json({success:false,message:'Aucune demande active.'});
+    const audited=await createAuditLog({adminId:req.user._id,action:'revoke_extra_verification_request',targetType:owner.role==='livreur'?'driver':'user',targetId:owner._id,details:'Retrait explicite d’une demande; pièces existantes conservées.',metadata:{kind}});
+    if(!audited)return res.status(503).json({success:false,message:'Impossible de tracer le retrait.'});
+    // Never revoke an upload in progress. The original file/review is untouched.
+    const revoked=await VerificationExtraRequest.findOneAndUpdate({_id:id,user:owner._id,role:owner.role,kind,requestVersion,revokedAt:null,expiresAt:{$gt:now},lockUntil:{$lte:now}},
+      {$set:{revokedAt:now,revokedBy:req.user._id}},{new:true});
+    if(!revoked)return res.status(409).json({success:false,message:'Demande modifiée ou envoi en cours. Réessaie après actualisation.'});
+    return res.json({success:true,kind});
+  }catch{console.error('VERIFICATION_EXTRA_REVOKE_FAILED');return res.status(503).json({success:false,message:'Retrait temporairement indisponible.'});}
+};
+
 module.exports = {
+  createExtraRequest,
+  listExtraRequests,
+  revokeExtraRequest,
   getMyVerification,
   uploadMyDocument,
   deleteMyDocument,
