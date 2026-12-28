@@ -670,11 +670,13 @@ const createOrder = async (req, res) => {
   const respondWithExistingOrder = async (existingOrder) => {
     if (!existingOrder) return false;
 
-    if (!requestFingerprint || existingOrder.requestFingerprint !== requestFingerprint) {
+    if (existingOrder.status === 'Annulée' || !requestFingerprint || existingOrder.requestFingerprint !== requestFingerprint) {
       res.status(409).json({
         success: false,
         code: 'IDEMPOTENCY_KEY_REUSED',
-        message: 'Cette clé a déjà été utilisée pour une autre commande. Relance avec une nouvelle clé.',
+        // The lookup is scoped to user + idempotency key. No payment fields are disclosed.
+        existingOrderId: String(existingOrder._id),
+        message: 'Une commande peut déjà exister pour cette demande. Consulte tes commandes avant de réessayer.',
       });
       return true;
     }
@@ -764,6 +766,15 @@ const createOrder = async (req, res) => {
         items: requestedResult.items,
         deliveryAddress: safeDeliveryAddress,
         notes: safeNotes,
+        fulfillment: pickup ? 'pickup' : 'delivery',
+        scheduledFor: req.body?.scheduledFor,
+        tipAmount: req.body?.tipAmount,
+        promoCode: req.body?.promoCode,
+        ageConfirmed: req.body?.ageConfirmed,
+        donationAmount,
+        quotedTotal: req.body?.quotedTotal,
+        quotedCurrency: req.body?.quotedCurrency,
+        customerLocation,
       });
 
       const previousOrder = await Order.findOne({ user: orderUser, idempotencyKey });
