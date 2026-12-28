@@ -10,6 +10,7 @@ const {
 } = require('../utils/marketplacePayouts');
 const { checkCronSecret } = require('../utils/cronAuth');
 const { retryPendingPayouts } = require('../utils/payoutRetry');
+const { supportedRole, boundConnectAccount, payoutReturnUrl } = require('../utils/connectAccountBinding');
 
 const getStripe = () => {
   const secretKey = String(process.env.STRIPE_SECRET_KEY || '').trim();
@@ -87,16 +88,19 @@ const refreshAccountStatus = async (user, account) => {
 };
 
 const getConnectStatus = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const user = await User.findById(req.user._id).select(
       '_id role countryCode stripeConnectAccountId stripeConnectDetailsSubmitted stripeConnectTransfersEnabled stripeConnectPayoutsEnabled stripeConnectRequirementsDueCount'
     );
     if (!user) return res.status(404).json({ success: false, message: 'Compte introuvable.' });
+    if (!supportedRole(user)) return res.status(403).json({success:false,message:'Compte professionnel requis.'});
 
     if (!user.stripeConnectAccountId) {
       return res.status(200).json({
         success: true,
         connected: false,
+        hasAccount: false,
         accountReady: false,
         countryAllowed: false,
         payoutsFeatureEnabled: isConnectPayoutsEnabled(),
@@ -109,18 +113,23 @@ const getConnectStatus = async (req, res) => {
     }
 
     const account = await getStripe().accounts.retrieve(user.stripeConnectAccountId);
+    if (!boundConnectAccount(user,account)) return res.status(409).json({success:false,message:'Le compte de versement nécessite une vérification par le support.'});
     await refreshAccountStatus(user, account);
     const accountReady = Boolean(
       user.stripeConnectAccountId &&
       user.stripeConnectDetailsSubmitted &&
       user.stripeConnectTransfersEnabled &&
-      user.stripeConnectPayoutsEnabled
+      user.stripeConnectPayoutsEnabled &&
+      Array.isArray(account.requirements?.currently_due) && account.requirements.currently_due.length === 0 &&
+      Array.isArray(account.requirements?.past_due) && account.requirements.past_due.length === 0 &&
+      account.requirements.disabled_reason === null && account.controller?.losses?.payments === 'application'
     );
     const countryAllowed = isTransferCountryAllowed(user.countryCode);
     const payoutsFeatureEnabled = isConnectPayoutsEnabled();
     return res.status(200).json({
       success: true,
       connected: accountReady && countryAllowed && payoutsFeatureEnabled,
+      hasAccount: true,
       accountReady,
       countryAllowed,
       payoutsFeatureEnabled,
@@ -131,7 +140,7 @@ const getConnectStatus = async (req, res) => {
       countryCode: user.countryCode || '',
     });
   } catch (error) {
-    console.error('STRIPE CONNECT STATUS ERROR =>', error?.message);
+    console.error('CONNECT_STATUS_UNAVAILABLE');
     return res.status(503).json({
       success: false,
       message: 'Impossible de récupérer le statut Stripe Connect pour le moment.',
@@ -140,6 +149,7 @@ const getConnectStatus = async (req, res) => {
 };
 
 const startConnectOnboarding = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
     const user = await User.findById(req.user._id);
     if (!user) return res.status(404).json({ success: false, message: 'Compte introuvable.' });
@@ -183,6 +193,7 @@ const startConnectOnboarding = async (req, res) => {
     const stripe = getStripe();
     if (user.stripeConnectAccountId) {
       const existing = await stripe.accounts.retrieve(user.stripeConnectAccountId);
+      if (!boundConnectAccount(user,existing)) return res.status(409).json({success:false,message:'Le compte de versement nécessite une vérification par le support.'});
       if (existing.country !== countryCode) {
         return res.status(409).json({
           success: false,
@@ -209,14 +220,13 @@ const startConnectOnboarding = async (req, res) => {
         { idempotencyKey: 'afroeat_connect_account_' + user._id.toString() }
       );
       user.stripeConnectAccountId = account.id;
+      if (!boundConnectAccount({_id:user._id,role:user.role,stripeConnectAccountId:account.id,countryCode},account)) return res.status(409).json({success:false,message:'Le compte de versement nécessite une vérification par le support.'});
       await refreshAccountStatus(user, account);
     }
 
     return res.status(200).json({ success: true, url: await createOnboardingLink(user) });
   } catch (error) {
-    console.error('STRIPE CONNECT ONBOARDING ERROR =>', {
-      type: error?.type, code: error?.code, message: error?.message,
-    });
+    console.error('CONNECT_ONBOARDING_UNAVAILABLE');
     return res.status(503).json({
       success: false,
       message: 'Impossible de démarrer la configuration Stripe pour le moment.',
@@ -225,20 +235,21 @@ const startConnectOnboarding = async (req, res) => {
 };
 
 const createConnectDashboardLink = async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
-    const user = await User.findById(req.user._id).select('_id stripeConnectAccountId');
+    const user = await User.findById(req.user._id).select('_id role countryCode stripeConnectAccountId');
     if (!user?.stripeConnectAccountId) {
       return res.status(409).json({ success: false, message: 'Aucun compte Stripe Connect n’est associé.' });
     }
     const stripe = getStripe();
     const account = await stripe.accounts.retrieve(user.stripeConnectAccountId);
-    if (account.type !== 'express' || !account.details_submitted) {
+    if (!boundConnectAccount(user,account) || !account.details_submitted) {
       return res.status(409).json({ success: false, message: 'Termine d’abord la configuration Stripe.' });
     }
     const link = await stripe.accounts.createLoginLink(user.stripeConnectAccountId);
     return res.status(200).json({ success: true, url: link.url });
   } catch (error) {
-    console.error('STRIPE CONNECT DASHBOARD LINK ERROR =>', error?.message);
+    console.error('CONNECT_DASHBOARD_UNAVAILABLE');
     return res.status(503).json({ success: false, message: 'Le tableau Stripe est momentanément indisponible.' });
   }
 };
@@ -251,20 +262,28 @@ const refreshConnectOnboarding = async (req, res) => {
     if (decoded?.purpose !== 'connect_refresh' || !decoded?.sub || !decoded?.accountId) {
       return res.status(400).send('Lien de configuration invalide. Retourne dans Afroeat.');
     }
-    const user = await User.findById(decoded.sub).select('_id stripeConnectAccountId');
-    if (!user || user.stripeConnectAccountId !== decoded.accountId) {
+    const user = await User.findById(decoded.sub).select('_id role countryCode stripeConnectAccountId');
+    if (!supportedRole(user) || user.stripeConnectAccountId !== decoded.accountId) {
       return res.status(403).send('Compte Stripe indisponible. Retourne dans Afroeat.');
     }
+    const account=await getStripe().accounts.retrieve(user.stripeConnectAccountId);
+    if (!boundConnectAccount(user,account)) return res.status(403).send('Compte de versement indisponible. Retourne dans AfroEat.');
     return res.redirect(303, await createOnboardingLink(user));
   } catch (error) {
-    console.error('STRIPE CONNECT REFRESH ERROR =>', error?.message);
+    console.error('CONNECT_REFRESH_UNAVAILABLE');
     return res.status(400).send('Ce lien a expiré. Retourne dans Afroeat pour reprendre.');
   }
 };
 
-const connectReturnPage = (req, res) => res.status(200).type('html').send(
-  '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Afroeat</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#20251f"><h1>Configuration envoyée</h1><p>Tu peux revenir dans Afroeat. La vérification des versements peut prendre un peu de temps.</p></body></html>'
-);
+const connectReturnPage = (req, res) => {
+  res.set({ 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer' });
+  // Stripe may return after completion OR exit without completing the form.
+  const target=payoutReturnUrl(process.env.PUBLIC_WEB_URL);
+  if(target) return res.redirect(303,target);
+  return res.status(200).type('html').send(
+    '<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AfroEat</title><body style="font:16px system-ui;max-width:560px;margin:12vh auto;padding:24px;color:#20251f"><h1>Retour à AfroEat</h1><p>Revenez dans AfroEat et actualisez le statut de votre compte de versement. Ce retour ne confirme pas la validation du dossier.</p></body></html>'
+  );
+};
 
 const handleConnectedAccountUpdated = async (account) => {
   if (!account?.id) return;
