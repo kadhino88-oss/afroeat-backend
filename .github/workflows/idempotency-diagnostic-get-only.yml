@@ -1,0 +1,36 @@
+name: AfroEat TEST - diagnostic GET only
+'on':
+  push:
+    branches:
+      - qa/idempotency-test-only-20261229
+    paths:
+      - scripts/idempotency-diagnostic-get-only.cjs
+      - .github/workflows/idempotency-diagnostic-get-only.yml
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-idempotency-diagnostic-get-only
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/idempotency-test-only-20261229' && github.run_attempt == 1
+    environment: qa-idempotency
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Checkout immutable reviewed commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Source checks before secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' '93044e7bf318bdedbf0c0e0cb2be0fbee048aaa1c5866cc5c6ef48c6e5f947c6  scripts/idempotency-diagnostic-get-only.cjs' 'a12c06e6acab4d940acc8ab0afe8efd049536c7fe0dca39d248d83ef16d1c29f  utils/testEnvironmentGuard.js' | sha256sum --check --strict
+          node --check scripts/idempotency-diagnostic-get-only.cjs
+      - name: Verify TEST health and commerce flags (GET only)
+        env:
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: node scripts/idempotency-diagnostic-get-only.cjs
