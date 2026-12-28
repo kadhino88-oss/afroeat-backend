@@ -1,0 +1,36 @@
+name: AfroEat TEST - final protected unpaid pickup recipe
+'on':
+  push:
+    branches:
+      - qa/idempotency-test-only-20261229
+    paths:
+      - scripts/idempotency-confirmed-test-only.cjs
+      - .github/workflows/idempotency-confirmed-test-only.yml
+permissions:
+  contents: read
+concurrency:
+  group: afroeat-idempotency-test-only
+  cancel-in-progress: false
+jobs:
+  recipe:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/qa/idempotency-test-only-20261229' && github.run_attempt == 1
+    environment: qa-idempotency
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout immutable reviewed commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Source checks before secret
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf '%s\n' '46f67bd57ec32ca606bd3ec732737eaf3b4c3a1bb624c252f01f05900023ccb2  scripts/idempotency-confirmed-test-only.cjs' 'a12c06e6acab4d940acc8ab0afe8efd049536c7fe0dca39d248d83ef16d1c29f  utils/testEnvironmentGuard.js' | sha256sum --check --strict
+          node --check scripts/idempotency-confirmed-test-only.cjs
+      - name: One synthetic unpaid pickup (no payment or status change)
+        env:
+          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+        run: node scripts/idempotency-confirmed-test-only.cjs
