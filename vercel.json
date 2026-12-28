@@ -12,20 +12,12 @@
       "destination": "/api/index"
     }
   ],
-  "crons": [
-    {
-      "path": "/api/payments/connect/retry-payouts",
-      "schedule": "0 2 * * *"
-    },
-    {
-      "path": "/api/payments/ledger/reconcile-daily",
-      "schedule": "0 3 * * *"
-    }
-  ],
   "git": {
     "deploymentEnabled": {
       "livraison/afroeat-recette-ui-20261227": false,
-      "qa/idempotency-20261229": false
+      "qa/idempotency-20261229": false,
+      "qa/idempotency-test-only-20261229": false
     }
-  }
+  },
+  "buildCommand": "npm run check:syntax"
 }
