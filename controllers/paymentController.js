@@ -4,6 +4,8 @@ const stripe = process.env.STRIPE_SECRET_KEY
 const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const User = require('../models/User');
+const Restaurant = require('../models/Restaurant');
+const { validateLiveMerchantSettlement } = require('../utils/liveMerchantSettlement');
 const {
   isMatchingPaymentIntent,
   isMatchingCheckoutSession,
@@ -329,6 +331,11 @@ const createPaymentIntent = async (req, res) => {
       });
     }
 
+    if (!(await validateLiveMerchantSettlement({restaurantId:order.restaurant?._id ?? order.restaurant, Restaurant, User, stripe}))) {
+      return res.status(409).json({success:false,code:'RESTAURANT_SETTLEMENT_NOT_READY',
+        message:'Les versements de ce restaurant ne sont pas encore prêts.'});
+    }
+
     const stripeCustomerId = await ensureStripeCustomer(order);
 
     const paymentIntent = await stripe.paymentIntents.create(
@@ -435,6 +442,11 @@ const createCheckoutSession = async (req, res) => {
         code: 'INVALID_PAYMENT_AMOUNT',
         message: `Le montant de la commande n’est pas valide pour ${currency}.`,
       });
+    }
+
+    if (!(await validateLiveMerchantSettlement({restaurantId:order.restaurant?._id ?? order.restaurant, Restaurant, User, stripe}))) {
+      return res.status(409).json({success:false,code:'RESTAURANT_SETTLEMENT_NOT_READY',
+        message:'Les versements de ce restaurant ne sont pas encore prêts.'});
     }
 
     const stripeCustomerId = await ensureStripeCustomer(order);

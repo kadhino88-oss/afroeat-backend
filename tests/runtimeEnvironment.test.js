@@ -48,6 +48,9 @@ const live = (extra) => env({
   AFROEAT_LIVE_COMMERCE: 'open',
   STRIPE_SECRET_KEY: 'sk_live_abc',
   STRIPE_WEBHOOK_SECRET: 'whsec_abc',
+  STRIPE_CONNECT_PAYOUTS_ENABLED: 'true',
+  STRIPE_PLATFORM_COUNTRY: 'CH',
+  STRIPE_CONNECT_COUNTRIES: 'CH,FR',
   MARKETPLACE_RATES_JSON: '{"CHF":{"commissionBps":1500,"courierPayoutBps":8000}}',
   ...extra,
 });
@@ -157,4 +160,10 @@ test('pilot allowlist refuses missing/malformed/live nonpartner IDs and requires
  for(const bad of [{role:'admin'},{accountStatus:'pending_verification'},{accountStatus:'suspended'},{isIdentityVerified:false},{isWorkAuthorized:false}])assert.equal(isVerifiedRestaurantOwner({...owner,...bad}),false);
  const sandbox=env({AFROEAT_ENV:'staging',STRIPE_SECRET_KEY:'sk_test_ok'});
  assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true},sandbox),true);
+});
+
+test('commerce live remains closed when automatic settlement configuration is incomplete',()=>{
+ for (const override of [{STRIPE_CONNECT_PAYOUTS_ENABLED:'false'},{STRIPE_CONNECT_PAYOUTS_ENABLED:''},{STRIPE_PLATFORM_COUNTRY:''},{STRIPE_PLATFORM_COUNTRY:'CHE'},{STRIPE_CONNECT_COUNTRIES:''},{STRIPE_CONNECT_COUNTRIES:'CH,invalid'},{STRIPE_SECRET_KEY:'rk_live_fixture'}]) {
+  assert.equal(isLiveCommerceOpen(live(override)),false,JSON.stringify(override));
+ }
 });

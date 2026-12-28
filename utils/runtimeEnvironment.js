@@ -19,7 +19,9 @@ const hasValidMarketplaceRates = (raw) => {
  *   1. AFROEAT_LIVE_COMMERCE=open (décision explicite, réversible en retirant la variable) ;
  *   2. une clé Stripe réelle (sk_live_ / rk_live_) ;
  *   3. le secret du webhook Stripe (sans lui, les paiements ne seraient jamais confirmés) ;
- *   4. les taux de commission (MARKETPLACE_RATES_JSON).
+ *   4. les taux de commission (MARKETPLACE_RATES_JSON) ;
+ *   5. le règlement automatique Connect réellement activé et les pays configurés.
+ * Le statut frais du compte bénéficiaire est contrôlé avant chaque nouveau paiement.
  * Le paiement à la livraison reste désactivé en vraie production (pas de registre de collecte).
  */
 const isStripeTestKey = (env = process.env) =>
@@ -35,11 +37,22 @@ const isStagingSandbox = (env = process.env) =>
 const isRealProduction = (env = process.env) =>
   env.NODE_ENV === 'production' && !isStagingSandbox(env);
 
+// Align the public gate with the actual payout implementation (sk_live only).
+// A marketplace must not advertise payment when settlement is explicitly off.
+const hasLiveSettlementConfiguration = (env = process.env) => {
+  const country = String(env.STRIPE_PLATFORM_COUNTRY || '').trim().toUpperCase();
+  const countries = String(env.STRIPE_CONNECT_COUNTRIES || '').split(',').map(v=>v.trim().toUpperCase()).filter(Boolean);
+  return String(env.STRIPE_CONNECT_PAYOUTS_ENABLED || '').trim().toLowerCase() === 'true' &&
+    /^sk_live_/.test(String(env.STRIPE_SECRET_KEY || '')) &&
+    /^[A-Z]{2}$/.test(country) && countries.length > 0 && countries.every(v=>/^[A-Z]{2}$/.test(v));
+};
+
 /** Vrai quand le propriétaire a ouvert le commerce réel ET que la configuration est complète. */
 const isLiveCommerceOpen = (env = process.env) =>
   isRealProduction(env) &&
   String(env.AFROEAT_LIVE_COMMERCE || '').trim().toLowerCase() === 'open' &&
   isStripeLiveKey(env) &&
+  hasLiveSettlementConfiguration(env) &&
   /^whsec_\S+$/.test(String(env.STRIPE_WEBHOOK_SECRET || '').trim()) &&
   hasValidMarketplaceRates(env.MARKETPLACE_RATES_JSON);
 
@@ -86,5 +99,6 @@ module.exports = {
   isStagingSandbox,
   isRealProduction,
   isLiveCommerceOpen,
+  hasLiveSettlementConfiguration,
   isProductionLocked,
 };

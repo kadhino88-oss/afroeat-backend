@@ -27,6 +27,7 @@ const { releasePromoForOrder } = require('../utils/promoCodes');
 const { maybeExpireStaleOrders } = require('../utils/staleOrders');
 const { orderContainsAlcohol, isAgeConfirmed, ageCheckError } = require('../utils/alcohol');
 
+const { validateLiveMerchantSettlement } = require('../utils/liveMerchantSettlement');
 const stripeClient = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
 
 // Le propriétaire de la fiche doit avoir un compte actif (suspension, suppression de compte).
@@ -847,6 +848,11 @@ const createOrder = async (req, res) => {
         code: 'RESTAURANT_INACTIVE',
         message: 'Ce restaurant ne prend pas de commandes pour le moment.',
       });
+    }
+
+    if (!(await validateLiveMerchantSettlement({restaurantId:restaurantExists._id, Restaurant, User, stripe:stripeClient}))) {
+      return res.status(409).json({success:false,code:'RESTAURANT_SETTLEMENT_NOT_READY',
+        message:'Les versements de ce restaurant ne sont pas encore prêts.'});
     }
 
     if (!pickup) {
