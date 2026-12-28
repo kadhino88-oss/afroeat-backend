@@ -1,6 +1,7 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { getMarketplaceCommerceStatus, isLiveRestaurantListed } = require('../utils/runtimeEnvironment');
+const { getMarketplaceCommerceStatus, isLiveRestaurantListed, isRealProduction } = require('../utils/runtimeEnvironment');
+const { isOrderIdempotencyReady } = require('../utils/orderIndexReadiness');
 
 const router = express.Router();
 
@@ -28,12 +29,17 @@ router.get('/', getRestaurants);
 router.get('/nearby', getNearbyRestaurants);
 
 // The global commerce switch is separate from opening hours and does not authorize an individual order.
-router.get('/commerce-status', (req, res) => {
+router.get('/commerce-status', async (req, res) => {
   const status = getMarketplaceCommerceStatus(process.env, mongoose.connection);
   if (req.query.restaurantId !== undefined) {
     const id = String(req.query.restaurantId || '');
     status.marketplaceCommerceEnabled = status.marketplaceCommerceEnabled && isLiveRestaurantListed(id);
     status.marketplaceTestCommerceEnabled = status.marketplaceTestCommerceEnabled && /^[a-f0-9]{24}$/i.test(id);
+  }
+  // Generic readiness flag reveals no database name, index specification, customer data or secrets.
+  if (isRealProduction()) {
+    status.marketplaceOrderSafetyReady = await isOrderIdempotencyReady();
+    status.marketplaceCommerceEnabled = status.marketplaceCommerceEnabled && status.marketplaceOrderSafetyReady;
   }
   return res.set('Cache-Control', 'no-store').status(200).json(status);
 });

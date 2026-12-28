@@ -60,6 +60,7 @@ const { isConnectPayoutsEnabled } = require('../utils/marketplacePayouts');
 const { createDeliveredOrderTransfers } = require('../utils/marketplacePayouts');
 const { isProductionLocked, isRealProduction, isLiveCommerceOpen, isLiveRestaurantListed, isVerifiedRestaurantOwner } = require('../utils/runtimeEnvironment');
 const { buildManualDeliveryAssignmentFilter } = require('../utils/manualDeliveryAssignment');
+const { isOrderIdempotencyReady } = require('../utils/orderIndexReadiness');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -749,6 +750,13 @@ const createOrder = async (req, res) => {
       });
     }
     idempotencyKey = keyResult.key;
+
+    if (isRealProduction() && !isProductionLocked() && !idempotencyKey) {
+      return res.status(400).json({ success: false, code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'La clé de commande est obligatoire.' });
+    }
+    if (isRealProduction() && idempotencyKey && !(await isOrderIdempotencyReady({ fresh: true }))) {
+      return res.status(503).json({ success: false, code: 'ORDER_IDEMPOTENCY_NOT_READY', message: 'La prise de commande est temporairement indisponible.' });
+    }
 
     const requestedResult = normalizeRequestedOrderItems(items, isValidObjectId);
     if (!requestedResult.ok) {

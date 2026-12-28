@@ -304,12 +304,12 @@ const hasHealthDetailsAccess = (req) => {
   return require('node:crypto').timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
 };
 
-app.get('/health', (req, res) => {
+app.get('/health', async (req, res) => {
   const readyState = mongoose.connection.readyState;
   const connected = readyState === 1;
   const mongoState = getMongoStateLabel(readyState);
   const databaseDetails = hasHealthDetailsAccess(req)
-    ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null, testSandbox: isStagingSandbox() }
+    ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null, testSandbox: isStagingSandbox(), orderIdempotencyReady: connected && await require('./utils/orderIndexReadiness').isOrderIdempotencyReady({ fresh: true }) }
     : {};
 
   return res.status(connected ? 200 : 503).json({

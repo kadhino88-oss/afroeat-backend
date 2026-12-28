@@ -37,6 +37,7 @@ test('GET /health garde la readiness sans nom ni hôte de base', async () => {
     assert.equal('name' in body.database, false);
     assert.equal('host' in body.database, false);
     assert.equal('testSandbox' in body.database, false);
+    assert.equal('orderIdempotencyReady' in body.database, false);
   });
 });
 
@@ -83,6 +84,7 @@ test('GET /health expose le nom de base seulement avec le bon jeton dédié', as
       const good = await (await fetch(`${base}/health`, { headers: { 'x-health-token': 'health-token-0123456789' } })).json();
       assert.equal('name' in good.database, true);
       assert.equal(typeof good.database.testSandbox, 'boolean');
+      assert.equal(typeof good.database.orderIdempotencyReady, 'boolean');
     });
   } finally { delete process.env.HEALTH_DETAILS_TOKEN; }
 });
