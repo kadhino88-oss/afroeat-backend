@@ -19,5 +19,6 @@
       "qa/idempotency-test-only-20261229": false
     }
   },
-  "buildCommand": "npm run check:syntax"
+  "buildCommand": "npm run check:syntax",
+  "installCommand": "npm ci --ignore-scripts"
 }

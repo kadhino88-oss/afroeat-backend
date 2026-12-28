@@ -10,7 +10,7 @@
     "test": "node --require ./scripts/test-network-guard.cjs --test",
     "db:sync-indexes": "node scripts/sync-indexes.js",
     "db:seed-demo-staging": "node seed/seedDemoStaging.js",
-    "vercel-build": "node scripts/sync-indexes.js --soft"
+    "vercel-build": "npm run check:syntax"
   },
   "keywords": [],
   "author": "",
