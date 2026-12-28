@@ -24,7 +24,10 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "livraison/afroeat-recette-ui-20261227": false
+      "livraison/afroeat-recette-ui-20261227": false,
+      "livraison/afroeat-api-recovery-20261228": false
     }
-  }
+  },
+  "buildCommand": "npm run check:syntax",
+  "installCommand": "npm ci --ignore-scripts"
 }
