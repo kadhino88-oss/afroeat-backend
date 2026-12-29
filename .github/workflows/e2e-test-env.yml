@@ -4,7 +4,7 @@ on:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-LOGOUT-INDEX"
+        description: "Enter exactly QA-ADMIN-MFA-ONE-V2"
         type: string
 permissions:
   contents: read
@@ -12,29 +12,45 @@ concurrency:
   group: afroeat-integrated-qa-single
   cancel-in-progress: false
 jobs:
-  qa-logout-index:
-    if: github.event.inputs.confirmation == 'QA-LOGOUT-INDEX'
+  qa-admin-current-mfa:
+    if: github.event.inputs.confirmation == 'QA-ADMIN-MFA-ONE-V2'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Isolated branch and syntax guards
+      - name: Checkout exact current frontend for isolated local export
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kadhino88-oss/afroeat-app
+          ref: c6960edfd73164fafe963c3b245769a6f8224c54
+          path: current-frontend
+          persist-credentials: false
+      - name: Verify locked QA branch and exact frontend
         run: |
           set -eu
-          test "${GITHUB_REF_NAME}" = qa/session-logout-restore-20261229
-          node --check scripts/qa-session-index.cjs
+          test "${GITHUB_REF_NAME}" = qa/admin-mfa-one-v2-20261229
+          node --check scripts/qa-admin-mfa-one-v2.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
-      - name: Install backend dependencies locked
-        run: npm ci --ignore-scripts --no-fund --no-audit
-      - name: Exact candidate revocation tests, no credentials
+          test "$(git -C current-frontend rev-parse HEAD)" = c6960edfd73164fafe963c3b245769a6f8224c54
+      - name: Build exact frontend with TEST-only public variables
+        working-directory: current-frontend
+        env:
+          EXPO_PUBLIC_APP_ENV: preview
+          EXPO_PUBLIC_API_URL: https://afroeat-api-test.vercel.app/api
         run: |
-          node --test tests/sessionRevocations.test.js
-          JWT_SECRET=synthetic-test-secret-not-a-real-secret-0123456789 node -e 'const a=require("node:assert/strict");const layers=require("./routes/userRoutes").stack.filter(l=>l.route?.path==="/logout"&&l.route.methods.post);a.equal(layers.length,1);a.equal(layers[0].route.stack[0].handle,require("./middleware/authMiddleware").logoutSession);console.log("QA-INDEX PASS exact POST /logout handler");'
-      - name: Strict TEST-only revocation index preflight and provision if absent
+          npm ci --legacy-peer-deps --no-audit --no-fund
+          npx expo export -p web
+          node scripts/prepare-web-dist.cjs dist
+      - name: Install pinned browser harness
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: One synthetic admin fixture, official MFA enrollment, exact source UI, safe cleanup
         env:
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-        run: node scripts/qa-session-index.cjs
+        run: node scripts/qa-admin-mfa-one-v2.cjs current-frontend
