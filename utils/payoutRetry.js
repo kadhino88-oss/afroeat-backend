@@ -2,6 +2,7 @@
 
 const Order = require('../models/Order');
 const { isConnectPayoutsEnabled, reconcileOrderPayout } = require('./marketplacePayouts');
+const {isRealProduction}=require('./runtimeEnvironment');
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -17,7 +18,8 @@ const clampLimit = (value) => {
 // commandes sans répartition marketplace vérifiée (elles ne peuvent pas aboutir sans contrôle manuel).
 // Tri : jamais tentées d'abord, puis tentative la plus ancienne ; une commande qui échoue est donc
 // repoussée en fin de file et ne peut pas affamer les autres.
-const buildRetryQuery = () => ({
+const buildRetryQuery = ({env=process.env,now=Date.now()}={}) => {
+ const query={
   status: 'Livrée',
   payoutStatus: { $in: ['pending', 'reconciliation_required'] },
   marketplaceSplitCalculated: true,
@@ -25,7 +27,17 @@ const buildRetryQuery = () => ({
     { stripeDisputeId: { $in: [null, ''] } },
     { stripeDisputeClosedAt: { $ne: null } },
   ],
-});
+ };
+ // If the process ended after its durable LIVE attempt fence, recover only
+ // through the provider evidence-checking path. Never blindly rerun an old
+ // processing order without a verified live plan.
+ if(isRealProduction(env)){
+   delete query.payoutStatus;
+   query.$and=[{$or:[{payoutStatus:{$in:['pending','reconciliation_required']}},
+      {payoutStatus:'processing',livePayoutPlanHash:{$type:'string'},payoutUpdatedAt:{$lt:new Date(now-5*60*1000)}}]}];
+ }
+ return query;
+};
 
 /**
  * Relance, de façon bornée, les versements `pending` / `reconciliation_required`.
@@ -43,7 +55,7 @@ const retryPendingPayouts = async ({
   const counts = { retried: 0, succeeded: 0, failed: 0 };
   if (!isConnectPayoutsEnabled()) return { ...counts, skipped: 'connect_disabled' };
 
-  const orders = await OrderModel.find(buildRetryQuery())
+  const orders = await OrderModel.find(buildRetryQuery({now:now()}))
     .sort({ payoutUpdatedAt: 1, _id: 1 })
     .limit(clampLimit(limit))
     .select('_id')

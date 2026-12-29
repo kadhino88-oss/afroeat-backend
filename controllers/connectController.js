@@ -11,6 +11,8 @@ const {
 const { checkCronSecret } = require('../utils/cronAuth');
 const { retryPendingPayouts } = require('../utils/payoutRetry');
 const { supportedRole, boundConnectAccount, payoutReturnUrl } = require('../utils/connectAccountBinding');
+const {isRealProduction}=require('../utils/runtimeEnvironment');
+const {validLiveRecipient,readLivePlatform}=require('../utils/livePayoutEligibility');
 
 const getStripe = () => {
   const secretKey = String(process.env.STRIPE_SECRET_KEY || '').trim();
@@ -91,7 +93,7 @@ const getConnectStatus = async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
     const user = await User.findById(req.user._id).select(
-      '_id role countryCode stripeConnectAccountId stripeConnectDetailsSubmitted stripeConnectTransfersEnabled stripeConnectPayoutsEnabled stripeConnectRequirementsDueCount'
+      '_id role accountStatus isIdentityVerified isWorkAuthorized countryCode stripeConnectAccountId stripeConnectDetailsSubmitted stripeConnectTransfersEnabled stripeConnectPayoutsEnabled stripeConnectRequirementsDueCount'
     );
     if (!user) return res.status(404).json({ success: false, message: 'Compte introuvable.' });
     if (!supportedRole(user)) return res.status(403).json({success:false,message:'Compte professionnel requis.'});
@@ -112,7 +114,8 @@ const getConnectStatus = async (req, res) => {
       });
     }
 
-    const account = await getStripe().accounts.retrieve(user.stripeConnectAccountId);
+    const stripe=getStripe();
+    const account = await stripe.accounts.retrieve(user.stripeConnectAccountId);
     if (!boundConnectAccount(user,account)) return res.status(409).json({success:false,message:'Le compte de versement nécessite une vérification par le support.'});
     await refreshAccountStatus(user, account);
     const accountReady = Boolean(
@@ -126,9 +129,14 @@ const getConnectStatus = async (req, res) => {
     );
     const countryAllowed = isTransferCountryAllowed(user.countryCode);
     const payoutsFeatureEnabled = isConnectPayoutsEnabled();
+    let settlementAttested=!isRealProduction();
+    if(!settlementAttested&&validLiveRecipient(user,user.role==='restaurant'?'restaurant':'courier',account,process.env)){
+      const platform=await readLivePlatform(stripe,process.env);
+      settlementAttested=Boolean(platform&&platform.id!==account.id);
+    }
     return res.status(200).json({
       success: true,
-      connected: accountReady && countryAllowed && payoutsFeatureEnabled,
+      connected: accountReady && countryAllowed && payoutsFeatureEnabled && settlementAttested,
       hasAccount: true,
       accountReady,
       countryAllowed,

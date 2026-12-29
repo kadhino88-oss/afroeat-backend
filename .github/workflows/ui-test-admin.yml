@@ -1,43 +1,57 @@
-name: Compte admin de test pour l'interface (TEST)
-
-# Bouton manuel. Crée ou réinitialise admin-ui@afroeat.test dans la base de TEST, avec un mot de passe
-# aléatoire chiffré par la clé publique fournie (rien n'est affiché en clair).
+name: QA CAS versements LIVE — Mongo jetable et Stripe fictif
+# QA branch only; no secrets, deployment, public artifact or actual payment.
 on:
   workflow_dispatch:
     inputs:
-      public_key_b64:
-        description: "Clé publique RSA (PEM encodée en base64)"
+      expected_commit:
+        description: Exact reviewed QA commit SHA (40 lowercase hexadecimal)
         required: true
-
+        type: string
 permissions:
   contents: read
-
+concurrency:
+  group: live-payout-ephemeral-mongo-qa
+  cancel-in-progress: false
 jobs:
-  ui-admin:
+  payout-mongo:
+    if: github.repository == 'kadhino88-oss/afroeat-backend' && github.ref == 'refs/heads/qa/live-payout-mongo-ephemeral-20261229' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      mongo:
+        # Docker Official Image library/mongo, verified 7.0 linux/amd64 digest.
+        image: mongo:7.0@sha256:df2d794e8d384c989c1fd36731001942aee0169d3444023743ff569c1fe2d38e
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1}).ok'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Checkout exact reviewed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify immutable commit and QA ref
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test "$GITHUB_SHA" = "$EXPECTED_COMMIT"
+          test "$GITHUB_REF" = 'refs/heads/qa/live-payout-mongo-ephemeral-20261229'
+      - name: Setup Node.js without cache
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Vérifier que la base de test diffère de la vraie base
+          package-manager-cache: false
+      - name: Install locked dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+      - name: Exercise real Mongo CAS with non-idempotent fake Stripe only
+        timeout-minutes: 5
         env:
-          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
-        run: |
-          if [ -z "$TEST_MONGO_URI" ] || [ "$TEST_MONGO_URI" = "$PLACES_MONGO_URI" ]; then
-            echo "::error::TEST_MONGO_URI absent ou identique à la vraie base : refusé."
-            exit 1
-          fi
-      - name: Créer le compte admin de test
-        env:
-          AFROEAT_ENV: staging
-          MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-          UI_PUBLIC_KEY_B64: ${{ inputs.public_key_b64 }}
-        run: node scripts/create-ui-admin.js
+          QA_EPHEMERAL_MONGO: '1'
+        run: node --require ./scripts/test-network-guard.cjs scripts/qa-live-payout-mongo-recipe.cjs
