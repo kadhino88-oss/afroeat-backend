@@ -1,31 +1,39 @@
+# PROPOSED RECIPE ONLY. Do not publish or dispatch until parent approves exact code and QA secrets.
+# Replace the existing workflow_dispatch path .github/workflows/e2e-test-env.yml on isolated locked QA branch;
+# Never use main, deploy to Vercel, run seed, or change production in this workflow.
 name: Test de bout en bout (environnement de TEST)
-# Special manual branch for browser role regression. Main's workflow is unchanged.
 on:
   workflow_dispatch:
+    inputs:
+      confirmation:
+        required: true
+        description: "Enter exactly QA-ONLY-ONE-ORDER"
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: afroeat-integrated-qa-single
+  cancel-in-progress: false
 jobs:
-  e2e-ui-recette:
+  qa-integrated-stripe:
+    if: github.event.inputs.confirmation == 'QA-ONLY-ONE-ORDER'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     steps:
-      - name: Checkout isolated branch
-        uses: actions/checkout@v7
+      - name: Checkout reviewed QA commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install locked app dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install pinned browser test harness
-        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
-      - name: Install Chromium on runner
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-      - name: Browser role regression on TEST only
+      - name: Exact QA source branch gate
+        shell: bash
+        run: |
+          set -eu
+          case "${GITHUB_REF_NAME}" in qa/integrated-stripe-*) ;; *) exit 1 ;; esac
+          node --check scripts/qa-integrated-stripe.cjs
+          node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
+      - name: Run single isolated fixture
         env:
           TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-        run: node scripts/ui-role-recette.cjs
+          TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+        run: node scripts/qa-integrated-stripe.cjs
