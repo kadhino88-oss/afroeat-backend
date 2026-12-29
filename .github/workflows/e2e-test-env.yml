@@ -1,13 +1,10 @@
-# PROPOSED RECIPE ONLY. Do not publish or dispatch until parent approves exact code and QA secrets.
-# Replace the existing workflow_dispatch path .github/workflows/e2e-test-env.yml on isolated locked QA branch;
-# Never use main, deploy to Vercel, run seed, or change production in this workflow.
 name: Test de bout en bout (environnement de TEST)
 on:
   workflow_dispatch:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-ONLY-ONE-ORDER"
+        description: "Enter exactly QA-RECONCILE-ONE"
         type: string
 permissions:
   contents: read
@@ -15,10 +12,10 @@ concurrency:
   group: afroeat-integrated-qa-single
   cancel-in-progress: false
 jobs:
-  qa-integrated-stripe:
-    if: github.event.inputs.confirmation == 'QA-ONLY-ONE-ORDER'
+  qa-reconcile-exact-fixture:
+    if: github.event.inputs.confirmation == 'QA-RECONCILE-ONE'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 10
     steps:
       - name: Checkout reviewed QA commit
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -28,12 +25,15 @@ jobs:
         shell: bash
         run: |
           set -eu
-          case "${GITHUB_REF_NAME}" in qa/integrated-stripe-*) ;; *) exit 1 ;; esac
-          node --check scripts/qa-integrated-stripe.cjs
+          case "${GITHUB_REF_NAME}" in qa/reconcile-one-*) ;; *) exit 1 ;; esac
+          node --check scripts/qa-reconcile-one.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
-      - name: Run single isolated fixture
+      - name: Install existing locked dependencies without scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Reconcile exact TEST fixture only, never create order or payment
         env:
           TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
-        run: node scripts/qa-integrated-stripe.cjs
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+        run: node scripts/qa-reconcile-one.cjs
