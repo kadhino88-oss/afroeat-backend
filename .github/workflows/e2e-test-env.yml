@@ -4,7 +4,7 @@ on:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-CONFIRM-REFUND"
+        description: "Enter exactly QA-UI-ROLES-ONLY"
         type: string
 permissions:
   contents: read
@@ -12,27 +12,48 @@ concurrency:
   group: afroeat-integrated-qa-single
   cancel-in-progress: false
 jobs:
-  qa-confirm-refund-cleanup:
-    if: github.event.inputs.confirmation == 'QA-CONFIRM-REFUND'
+  qa-ui-role-workspaces:
+    if: github.event.inputs.confirmation == 'QA-UI-ROLES-ONLY'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - name: Checkout reviewed QA commit
+      - name: Checkout reviewed QA backend recipe
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Exact QA source branch gate
+      - name: Checkout exact current public frontend for isolated local serving
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kadhino88-oss/afroeat-app
+          ref: 174b500589056775b3955a153abcd0e547cb98db
+          path: current-frontend
+          persist-credentials: false
+      - name: Verify exact sources and test role guards
         shell: bash
         run: |
           set -eu
-          case "${GITHUB_REF_NAME}" in qa/confirm-refund-*) ;; *) exit 1 ;; esac
-          node --check scripts/qa-confirm-refund-cleanup.cjs
+          case "${GITHUB_REF_NAME}" in qa/ui-roles-*) ;; *) exit 1 ;; esac
+          node --check scripts/qa-role-ui.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
-      - name: Install existing locked dependencies without scripts
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Confirm existing refund with Stripe GET only and anonymize exact QA fixture
+          cd current-frontend
+          test "$(git rev-parse HEAD)" = 174b500589056775b3955a153abcd0e547cb98db
+          node --test scripts/role-workspace-ux.test.cjs scripts/role-nav.test.cjs
+      - name: Build exact frontend with TEST-only public variables
+        working-directory: current-frontend
         env:
+          EXPO_PUBLIC_APP_ENV: preview
+          EXPO_PUBLIC_API_URL: https://afroeat-api-test.vercel.app/api
+        run: |
+          npm ci --legacy-peer-deps --no-audit --no-fund
+          npx expo export -p web
+          node scripts/prepare-web-dist.cjs dist
+      - name: Install pinned browser test harness
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps chromium
+      - name: Real QA UI role session tests; no live or orders/payment
+        env:
+          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
-          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-        run: node scripts/qa-confirm-refund-cleanup.cjs
+        run: node scripts/qa-role-ui.cjs current-frontend
