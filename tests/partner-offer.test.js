@@ -5,13 +5,13 @@ const { calculateMarketplaceSplit } = require('../utils/marketplaceAccounting');
 
 const DAY = 86400000;
 const now = Date.parse('2026-12-01T12:00:00Z');
-const old = { createdAt: new Date(now - 90 * DAY) };
+const old = { commercialActivatedAt: new Date(now - 90 * DAY) };
 
 test('commission : 15 % standard, 8 % en livraison par le restaurant, 2,5 % le premier mois', () => {
   assert.equal(resolveCommissionBps(1500, old, now), 1500);
   assert.equal(resolveCommissionBps(1500, { ...old, selfDelivery: true }, now), 800);
-  assert.equal(resolveCommissionBps(1500, { createdAt: new Date(now - 10 * DAY) }, now), 250);
-  assert.equal(resolveCommissionBps(1500, { createdAt: new Date(now - 31 * DAY) }, now), 1500);
+  assert.equal(resolveCommissionBps(1500, { commercialActivatedAt: new Date(now - 10 * DAY) }, now), 250);
+  assert.equal(resolveCommissionBps(1500, { commercialActivatedAt: new Date(now - 31 * DAY) }, now), 1500);
   assert.equal(resolveCommissionBps(500, { ...old, selfDelivery: true }, now), 500, 'jamais au-dessus du taux configuré');
 });
 

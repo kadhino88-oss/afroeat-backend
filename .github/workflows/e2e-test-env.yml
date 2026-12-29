@@ -1,31 +1,53 @@
 name: Test de bout en bout (environnement de TEST)
-# Special manual branch for browser role regression. Main's workflow is unchanged.
 on:
   workflow_dispatch:
+    inputs:
+      confirmation:
+        required: true
+        description: "Enter exactly QA-COMMERCIAL-ACTIVATION-LOCAL"
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: afroeat-commercial-activation-local-20261229
+  cancel-in-progress: false
 jobs:
-  e2e-ui-recette:
+  qa-commercial-activation:
+    if: github.event.inputs.confirmation == 'QA-COMMERCIAL-ACTIVATION-LOCAL'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout isolated branch
-        uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install locked app dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install pinned browser test harness
-        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
-      - name: Install Chromium on runner
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-      - name: Browser role regression on TEST only
-        env:
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-        run: node scripts/ui-role-recette.cjs
+      - name: Verify exact parent and branch lock
+        run: |
+          set -eu
+          test "${GITHUB_REF_NAME}" = qa/commercial-activation-mongo-20261229
+          test "$(git rev-parse HEAD^)" = 94903f3936c331ec6ccede42956855150ea4a23b
+          node -e 'if(require("./vercel.json").git.deploymentEnabled[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
+          node --check scripts/qa-commercial-activation-mongo.cjs
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Run backend regression
+        run: npm test
+      - name: Start disposable Mongo 7 loopback replica set
+        run: |
+          set -eu
+          docker run -d --rm --name afroeat-commercial-qa --network host mongo:7.0 --replSet rs0 --bind_ip 127.0.0.1 --port 27017
+          for n in $(seq 1 40); do
+            if docker exec afroeat-commercial-qa mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec afroeat-commercial-qa mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for n in $(seq 1 40); do
+            if docker exec afroeat-commercial-qa mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Run real Mongo QA with synthetic records, no external credentials
+        run: node scripts/qa-commercial-activation-mongo.cjs
+      - name: Remove disposable Mongo
+        if: always()
+        run: docker rm -f afroeat-commercial-qa || true

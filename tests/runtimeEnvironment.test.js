@@ -151,7 +151,8 @@ test('pilot allowlist refuses missing/malformed/live nonpartner IDs and requires
  assert.equal(getMarketplaceCommerceStatus(e).marketplaceCommerceEnabled,true);
  assert.equal(isLiveRestaurantListed(id,e),true);
  assert.equal(isLiveRestaurantListed(unrelated,e),false);
- assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true},e),true);
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true},e),false);
+ assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:true,commercialActivatedAt:new Date()},e),true);
  assert.equal(isRestaurantOnlineOrderingEligible({_id:unrelated,owner:'owner',isActive:true},e),false);
  assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:null,isActive:true},e),false);
  assert.equal(isRestaurantOnlineOrderingEligible({_id:id,owner:'owner',isActive:false},e),false);

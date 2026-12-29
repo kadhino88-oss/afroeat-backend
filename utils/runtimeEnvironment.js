@@ -1,5 +1,6 @@
 'use strict';
 
+const { isCommercialActivated } = require('./partnerOffer');
 const { loadMarketplaceRates } = require('../config/marketplaceRates');
 const hasValidMarketplaceRates = (raw) => {
   try { return Object.keys(loadMarketplaceRates(raw ?? '')).length > 0; } catch { return false; }
@@ -73,7 +74,7 @@ const isLiveRestaurantListed = (id, env = process.env) =>
   liveRestaurantIds(env).includes(String(id?._id ?? id ?? '').trim().toLowerCase());
 const isRestaurantOnlineOrderingEligible = (restaurant, env = process.env) => {
   if (!restaurant || restaurant.isActive !== true || !restaurant.owner) return false;
-  if (isRealProduction(env)) return isLiveCommerceOpen(env) && isLiveRestaurantListed(restaurant._id ?? restaurant.id, env);
+  if (isRealProduction(env)) return isLiveCommerceOpen(env) && isLiveRestaurantListed(restaurant._id ?? restaurant.id, env) && isCommercialActivated(restaurant);
   return isStagingSandbox(env) || env.NODE_ENV !== 'production';
 };
 const isVerifiedRestaurantOwner = owner =>
