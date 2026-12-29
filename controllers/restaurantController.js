@@ -441,7 +441,7 @@ const getRestaurants = async (req, res) => {
     const [total, restaurants] = await Promise.all([
       Restaurant.countDocuments(filters),
       populateRestaurantQuery(
-        Restaurant.find(filters).sort(buildSort(sort)).skip((page - 1) * limit).limit(limit),
+        Restaurant.find(filters).sort(buildSort(sort)).skip((page - 1) * limit).limit(limit).lean(),
         { includeOwner: false }
       ),
     ]);
@@ -546,7 +546,7 @@ const getNearbyRestaurants = async (req, res) => {
 
     const filters = buildRestaurantFilters(req.query, { publicView: true });
 
-    const restaurants = await populateRestaurantQuery(Restaurant.find(filters), { includeOwner: false });
+    const restaurants = await populateRestaurantQuery(Restaurant.find(filters).lean(), { includeOwner: false });
 
     const withDistance = restaurants
       .map((restaurantDoc) => {
@@ -626,7 +626,7 @@ const getRestaurantById = async (req, res) => {
     if (!isValidObjectId(id)) {
       return res.status(400).json({ success: false, message: 'ID restaurant invalide.' });
     }
-    const restaurant = await populateRestaurantQuery(Restaurant.findById(id), { includeOwner: false });
+    const restaurant = await populateRestaurantQuery(Restaurant.findById(id).lean(), { includeOwner: false });
     if (!restaurant || restaurant.isActive === false) {
       return res.status(404).json({ success: false, message: 'Restaurant introuvable.' });
     }
@@ -723,7 +723,10 @@ const deleteRestaurant = async (req, res) => {
     if (!canManageRestaurant(req, restaurant)) {
       return res.status(403).json({ success: false, message: "Vous n'avez pas accès à ce restaurant." });
     }
-    const removed = await Restaurant.findOneAndDelete({ _id:id, ...(req.user?.role === 'admin' ? {} : {owner:req.user._id}) });
+    // An activated merchant may be archived/closed, never hard-deleted to
+    // restart the introductory commission. The atomic guard also covers races.
+    if (restaurant.commercialActivatedAt !== undefined) return res.status(409).json({success:false,message:'Un commerce activé doit être fermé et archivé.'});
+    const removed = await Restaurant.findOneAndDelete({ _id:id, commercialActivatedAt:{$exists:false}, commercialActivatedBy:{$exists:false}, ...(req.user?.role === 'admin' ? {} : {owner:req.user._id}) });
     if (!removed) return res.status(403).json({success:false,message:"Vous n'avez pas accès à ce restaurant."});
     return res.status(200).json({ success: true, message: 'Restaurant supprimé avec succès.' });
   } catch (error) {

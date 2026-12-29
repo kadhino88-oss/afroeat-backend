@@ -82,9 +82,9 @@ test('restaurant mutation enforces owner at write; stale ownership denied and ad
  t.mock.method(Restaurant,'findOneAndDelete',async f=>{deleteFilter=f;return null});
  const req={params:{id},user:{_id:owner,role:'restaurant'},body:{name:'New name'}};
  const r=res();await updateRestaurant(req,r);assert.equal(r.statusCode,403);assert.deepEqual(updateFilter,{_id:id,owner});
- const d=res();await deleteRestaurant(req,d);assert.equal(d.statusCode,403);assert.deepEqual(deleteFilter,{_id:id,owner});
+ const d=res();await deleteRestaurant(req,d);assert.equal(d.statusCode,403);assert.deepEqual(deleteFilter,{_id:id,owner,commercialActivatedAt:{$exists:false},commercialActivatedBy:{$exists:false}});
  existing={_id:id,owner:'c'.repeat(24)};updateFilter=null;deleteFilter=null;
  const denied=res();await updateRestaurant(req,denied);assert.equal(denied.statusCode,403);assert.equal(updateFilter,null);
  const deniedDelete=res();await deleteRestaurant(req,deniedDelete);assert.equal(deniedDelete.statusCode,403);assert.equal(deleteFilter,null);
- const admin=res();await deleteRestaurant({...req,user:{_id:'d'.repeat(24),role:'admin'}},admin);assert.deepEqual(deleteFilter,{_id:id});
+ const admin=res();await deleteRestaurant({...req,user:{_id:'d'.repeat(24),role:'admin'}},admin);assert.deepEqual(deleteFilter,{_id:id,commercialActivatedAt:{$exists:false},commercialActivatedBy:{$exists:false}});
 });

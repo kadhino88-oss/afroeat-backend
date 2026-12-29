@@ -6,7 +6,7 @@ Grille unique pour les premiers marchés autorisés (`CH` / CHF et `FR` / EUR). 
 |---|---:|---:|---|
 | Restaurant livré par AFROEAT | 15 % du sous-total des plats et produits | 80 % des frais de livraison reviennent au livreur | 100 % des pourboires reviennent au livreur |
 | Restaurant qui livre lui-même | 8 % du sous-total des plats et produits | Le restaurant conserve ses frais de livraison | Le versement du commerce dépend de son onboarding Stripe Connect |
-| Nouveau restaurant | 2,5 % de commission AFROEAT pendant les 30 jours suivant l'ouverture de sa fiche | Selon le mode de livraison ci-dessus | Après 30 jours, le taux du mode de livraison s'applique |
+| Nouveau restaurant | 2,5 % de commission AFROEAT pendant les 30 jours suivant sa première activation commerciale effective (horodatée en UTC par le serveur de données; une fermeture ou réouverture ne remet pas le compteur à zéro) | Selon le mode de livraison ci-dessus | Après 30 jours, le taux du mode de livraison s'applique |
 | Livreur | Aucun abonnement ni frais d'accès récurrent | 80 % des frais de livraison, au minimum CHF 4 ou EUR 3,50 quand AFROEAT livre, plafonné aux frais encaissés | 100 % des pourboires |
 
 Les commissions sont calculées sur le sous-total des produits, hors frais de livraison et pourboires. Les frais de traitement Stripe, remboursements, litiges, taxes et autres coûts ne sont pas inclus dans ces pourcentages et dépendent du pays, du compte Stripe et du moyen de paiement. Ne pas présenter la commission de lancement de 2,5 % comme un frais Stripe.

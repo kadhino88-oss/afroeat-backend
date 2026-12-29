@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const {validateLiveMerchantSettlement}=require('../utils/liveMerchantSettlement');
 const restaurantId='111111111111111111111111',ownerId='222222222222222222222222';
 const live={NODE_ENV:'production',AFROEAT_LIVE_COMMERCE:'open',AFROEAT_LIVE_RESTAURANT_IDS:restaurantId,STRIPE_SECRET_KEY:'sk_live_fixture',STRIPE_WEBHOOK_SECRET:'whsec_fixture',MARKETPLACE_RATES_JSON:'{"EUR":{"commissionBps":1500,"courierPayoutBps":8000}}',STRIPE_CONNECT_PAYOUTS_ENABLED:'true',STRIPE_PLATFORM_COUNTRY:'CH',STRIPE_CONNECT_COUNTRIES:'CH,FR',STRIPE_CONNECT_CROSS_BORDER_COUNTRIES:'FR'};
-const restaurant={_id:restaurantId,owner:ownerId,isActive:true,businessType:'restaurant'};
+const restaurant={_id:restaurantId,owner:ownerId,isActive:true,businessType:'restaurant',commercialActivatedAt:new Date(Date.now()-1000)};
 const owner={_id:ownerId,role:'restaurant',accountStatus:'active',isIdentityVerified:true,isWorkAuthorized:true,countryCode:'FR',stripeConnectAccountId:'acct_fixture'};
 const account={object:'account',type:'express',tos_acceptance:{service_agreement:'full',date:1800000000},id:'acct_fixture',country:'FR',details_submitted:true,payouts_enabled:true,capabilities:{transfers:'active'},metadata:{userId:ownerId,platform:'afroeat'},controller:{type:'application',is_controller:true,requirement_collection:'stripe',stripe_dashboard:{type:'express'},losses:{payments:'application'}},requirements:{currently_due:[],past_due:[],disabled_reason:null}};
 function fixture(overrides={}) {
@@ -30,7 +30,7 @@ test('closed payout config and unlisted restaurant stop before database/Stripe',
  }
 });
 test('inactive, no owner, unverified, no connected account and disallowed country fail before Stripe',async()=>{
- for(const x of [{restaurant:null},{restaurant:{isActive:false}},{restaurant:{owner:null}},{restaurant:{businessType:'shop'}},{owner:null},{owner:{accountStatus:'suspended'}},{owner:{isIdentityVerified:false}},{owner:{isWorkAuthorized:false}},{owner:{stripeConnectAccountId:''}},{owner:{countryCode:'US'}},{deps:{env:{...live,STRIPE_CONNECT_CROSS_BORDER_COUNTRIES:''}}}]){
+ for(const x of [{restaurant:null},{restaurant:{isActive:false}},{restaurant:{commercialActivatedAt:undefined}},{restaurant:{commercialActivatedAt:'2026-01-01'}},{restaurant:{commercialActivatedAt:new Date(Date.now()+60000)}},{restaurant:{owner:null}},{restaurant:{businessType:'shop'}},{owner:null},{owner:{accountStatus:'suspended'}},{owner:{isIdentityVerified:false}},{owner:{isWorkAuthorized:false}},{owner:{stripeConnectAccountId:''}},{owner:{countryCode:'US'}},{deps:{env:{...live,STRIPE_CONNECT_CROSS_BORDER_COUNTRIES:''}}}]){
  const f=fixture(x);assert.equal(await validateLiveMerchantSettlement(f.deps),false,JSON.stringify(x));assert.equal(f.calls.stripe,0);
  }
 });

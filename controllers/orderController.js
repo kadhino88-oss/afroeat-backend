@@ -18,7 +18,7 @@ const {
 
 const { sendPushToUser } = require('../utils/pushNotifications');
 const { parseTip, applyTipToSplit } = require('../utils/tips');
-const { ratesForRestaurant, courierMinimumFor } = require('../utils/partnerOffer');
+const { readPartnerOfferClock, ratesForOfferClock, isCommercialActivated, courierMinimumFor } = require('../utils/partnerOffer');
 const { parseScheduledFor } = require('../utils/scheduling');
 const { refundCancelledOrder } = require('../utils/orderRefund');
 const PromoCode = require('../models/PromoCode');
@@ -812,7 +812,7 @@ const createOrder = async (req, res) => {
     }
 
     const restaurantExists = await Restaurant.findById(restaurant).select(
-      '_id owner latitude longitude location address city country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled createdAt'
+      '_id owner latitude longitude location address city country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled commercialActivatedAt'
     );
 
     if (!restaurantExists) {
@@ -848,6 +848,11 @@ const createOrder = async (req, res) => {
         code: 'RESTAURANT_INACTIVE',
         message: 'Ce restaurant ne prend pas de commandes pour le moment.',
       });
+    }
+
+    const offerClock = await readPartnerOfferClock(Restaurant, restaurantExists._id);
+    if (isRealProduction() && !isCommercialActivated(offerClock, offerClock.now)) {
+      return res.status(409).json({success:false,code:'RESTAURANT_ONLINE_ORDERS_NOT_READY',message:'Ce restaurant ne prend pas encore de commandes en ligne.'});
     }
 
     if (!(await validateLiveMerchantSettlement({restaurantId:restaurantExists._id, Restaurant, User, stripe:stripeClient}))) {
@@ -991,7 +996,7 @@ const createOrder = async (req, res) => {
     const baseSplit = calculateMarketplaceSplit({
       itemsSubtotal: pricing.subtotal,
       deliveryFee: pricing.deliveryFee,
-      rates: ratesForRestaurant(marketplaceRates, { createdAt: restaurantExists.createdAt, selfDelivery }),
+      rates: ratesForOfferClock(marketplaceRates, offerClock, selfDelivery),
       selfDelivery,
       courierMinimum: courierMinimumFor(pricing.currency),
     });
@@ -1568,7 +1573,7 @@ const getOrderQuote = async (req, res) => {
     }
 
     const restaurantDoc = await Restaurant.findById(restaurant).select(
-      '_id owner latitude longitude location country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled createdAt'
+      '_id owner latitude longitude location country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled commercialActivatedAt'
     );
 
     if (!restaurantDoc) {
@@ -1599,6 +1604,11 @@ const getOrderQuote = async (req, res) => {
         code: 'RESTAURANT_INACTIVE',
         message: 'Ce restaurant ne prend pas de commandes pour le moment.',
       });
+    }
+
+    const offerClock = await readPartnerOfferClock(Restaurant, restaurantDoc._id);
+    if (isRealProduction() && isLiveCommerceOpen() && !isCommercialActivated(offerClock, offerClock.now)) {
+      return res.status(409).json({success:false,code:'RESTAURANT_ONLINE_ORDERS_NOT_READY',message:'Ce restaurant ne prend pas encore de commandes en ligne.'});
     }
 
     if (req.body?.fulfillment !== 'pickup') {
@@ -1684,7 +1694,7 @@ const getOrderQuote = async (req, res) => {
       } catch {
         rates = null;
       }
-      const split = calculateMarketplaceSplit({ itemsSubtotal: pricing.subtotal, deliveryFee: pricing.deliveryFee, rates: ratesForRestaurant(rates, { createdAt: restaurantDoc.createdAt, selfDelivery: restaurantDoc.selfDelivery === true || quotePickup }), selfDelivery: restaurantDoc.selfDelivery === true || quotePickup, courierMinimum: courierMinimumFor(pricing.currency) });
+      const split = calculateMarketplaceSplit({ itemsSubtotal: pricing.subtotal, deliveryFee: pricing.deliveryFee, rates: ratesForOfferClock(rates, offerClock, restaurantDoc.selfDelivery === true || quotePickup), selfDelivery: restaurantDoc.selfDelivery === true || quotePickup, courierMinimum: courierMinimumFor(pricing.currency) });
       const resolved = await resolvePromo({
         rawCode: req.body.promoCode,
         userId: req.user?._id,

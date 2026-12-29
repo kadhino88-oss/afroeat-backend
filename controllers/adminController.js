@@ -7,6 +7,7 @@ const PromoCode = require('../models/PromoCode');
 const SupportTicket = require('../models/SupportTicket');
 const { maybeExpireStaleOrders } = require('../utils/staleOrders');
 const { CAPTURED_PAYMENT_STATUS_VALUES } = require('../utils/revenueRecognition');
+const { isCommercialActivated } = require('../utils/partnerOffer');
 const { buildAdminFinancePipeline } = require('../utils/adminFinanceSummary');
 
 const adminStripeClient = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
@@ -800,6 +801,7 @@ const getAdminRestaurants = async (req, res) => {
 
 const getAdminRestaurantById = async (req, res) => {
   try {
+    res.set('Cache-Control','no-store');
     if (!ensureAdmin(req, res)) return;
 
     const { id } = req.params;
@@ -811,10 +813,10 @@ const getAdminRestaurantById = async (req, res) => {
       });
     }
 
-    const restaurant = await Restaurant.findById(id).populate(
+    const restaurant = await Restaurant.findById(id).select('+commercialActivatedBy').populate(
       'owner',
       '_id name email phone role accountStatus isIdentityVerified isWorkAuthorized'
-    );
+    ).lean();
 
     if (!restaurant) {
       return res.status(404).json({
@@ -823,12 +825,18 @@ const getAdminRestaurantById = async (req, res) => {
       });
     }
 
+    // Lean avoids casting corrupt historical BSON strings into apparently valid Dates.
+    const {commercialActivatedAt, commercialActivatedBy, ...publicAdminRestaurant}=restaurant;
+    const hasActivationFields=Object.hasOwn(restaurant,'commercialActivatedAt')||Object.hasOwn(restaurant,'commercialActivatedBy');
+    const commercialActivationState=isCommercialActivated(restaurant)?'activated':hasActivationFields?'invalid':'not_activated';
     return res.status(200).json({
       success: true,
-      restaurant,
+      restaurant: {...publicAdminRestaurant, commercialActivationState,
+        commercialActivatedAt:commercialActivationState==='activated'?commercialActivatedAt:null},
     });
   } catch (error) {
-    return sendServerError(res, error, 'ADMIN GET RESTAURANT BY ID ERROR');
+    console.error('ADMIN GET RESTAURANT BY ID ERROR');
+    return res.status(500).json({success:false,message:'Impossible de charger ce restaurant.'});
   }
 };
 

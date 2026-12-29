@@ -42,11 +42,14 @@ test('real commerce-status HTTP route keeps live sales closed if index is missin
  process.env.JWT_SECRET='x'.repeat(48);
  const readiness=require('../utils/orderIndexReadiness'), runtime=require('../utils/runtimeEnvironment');
  const oldReady=readiness.isOrderIdempotencyReady,oldReal=runtime.isRealProduction,oldStatus=runtime.getMarketplaceCommerceStatus;
+ const Restaurant=require('../models/Restaurant'), oldFind=Restaurant.collection.findOne;
+ let activated=false,lookup=0;Restaurant.collection.findOne=async(filter)=>{lookup++;assert.equal(filter.commercialActivatedAt.$type,'date');return activated?{_id:'fixture'}:null};
  let ready=false,checks=0;readiness.isOrderIdempotencyReady=async()=>{checks++;return ready};runtime.isRealProduction=()=>true;runtime.getMarketplaceCommerceStatus=()=>({marketplaceCommerceEnabled:true,marketplaceTestCommerceEnabled:false});
  const express=require('express');const router=require('../routes/restaurantRoutes');const app=express();app.use('/api/restaurants',router);
  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s))});
  try{
  const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/restaurants/commerce-status');assert.equal(r.status,200);let data=await r.json();assert.deepEqual(data,{marketplaceCommerceEnabled:false,marketplaceTestCommerceEnabled:false,marketplaceOrderSafetyReady:false});
- ready=true;const r2=await fetch('http://127.0.0.1:'+server.address().port+'/api/restaurants/commerce-status');assert.equal(r2.status,200);data=await r2.json();assert.equal(data.marketplaceCommerceEnabled,true);assert.equal(data.marketplaceOrderSafetyReady,true);assert.equal(checks,2);assert.equal(r.headers.get('cache-control'),'no-store');
- }finally{server.close();readiness.isOrderIdempotencyReady=oldReady;runtime.isRealProduction=oldReal;runtime.getMarketplaceCommerceStatus=oldStatus}
+ ready=true;const r2=await fetch('http://127.0.0.1:'+server.address().port+'/api/restaurants/commerce-status');assert.equal(r2.status,200);data=await r2.json();assert.equal(data.marketplaceCommerceEnabled,false);assert.equal(data.marketplaceOrderSafetyReady,true);assert.equal(lookup,1);
+ activated=true;const r3=await fetch('http://127.0.0.1:'+server.address().port+'/api/restaurants/commerce-status');data=await r3.json();assert.equal(data.marketplaceCommerceEnabled,true);assert.equal(checks,3);assert.equal(lookup,2);assert.equal(r.headers.get('cache-control'),'no-store');
+ }finally{server.close();readiness.isOrderIdempotencyReady=oldReady;runtime.isRealProduction=oldReal;runtime.getMarketplaceCommerceStatus=oldStatus;Restaurant.collection.findOne=oldFind}
 });

@@ -133,6 +133,14 @@ router.post('/partner-applications/:id/invite', createInvite);
  */
 router.get('/restaurants', getAdminRestaurants);
 router.get('/restaurants/:id', getAdminRestaurantById);
+// Same shared anti-replay/MFA-change limiter, separate namespace and no generic field edits.
+const activationLimiter = createAuthLimiter('admin-commercial-activation', {
+  windowMs: 5 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: req => String(req.user?._id || ''),
+  message: { success:false, message:'Trop de tentatives. Réessaie dans quelques minutes.' },
+});
+router.post('/restaurants/:id/activate-commercial', activationLimiter,
+  require('../controllers/commercialActivationController').activateRestaurantCommercially);
 
 /**
  * Drivers

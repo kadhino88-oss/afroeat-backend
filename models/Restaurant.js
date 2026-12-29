@@ -392,6 +392,11 @@ const restaurantSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Written only by the explicitly authorized commercial activation operation,
+    // using MongoDB's clock and an atomic absent-field condition. Never reset.
+    commercialActivatedAt: { type: Date, immutable: true },
+    commercialActivatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true, select: false },
+
     openingHours: {
       type: [openingSlotSchema],
       default: [],
