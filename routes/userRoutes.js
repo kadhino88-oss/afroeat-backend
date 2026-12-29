@@ -4,7 +4,7 @@ const rateLimit = require('express-rate-limit');
 const { createAccountRateLimiters } = require('../middleware/accountRateLimits');
 const router = express.Router();
 
-const { protect } = require('../middleware/authMiddleware');
+const { protect, logoutSession } = require('../middleware/authMiddleware');
 const { allowRoles } = require('../middleware/roleMiddleware');
 
 const { deleteMyAccount, exportMyData, accountDeletionPage, listAddresses, createAddress, deleteAddress } = require('../controllers/accountController');
@@ -47,6 +47,7 @@ const loginLimiter = rateLimit({
   message: { success: false, message: 'Trop de tentatives. Réessaie dans quelques minutes.' },
 });
 router.post('/login', loginUser);
+router.post('/logout', logoutSession);
 router.post('/login/2fa', loginLimiter, createAccountRateLimiters().twoFactorChallenge, require('../controllers/twoFactorController').completeLogin(generateToken, formatUser));
 router.post('/forgot-password', forgotPassword);
 router.post('/reset-password', resetPassword);

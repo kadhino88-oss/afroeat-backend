@@ -18,7 +18,8 @@
       "qa/idempotency-20261229": false,
       "qa/idempotency-test-only-20261229": false,
       "qa/afroeat-api-recovery-20261228": false,
-      "qa/push-suppression-20261229": false
+      "qa/push-suppression-20261229": false,
+      "qa/session-logout-restore-20261229": false
     }
   },
   "buildCommand": "npm run check:syntax",

@@ -141,7 +141,7 @@ const generateToken = (user) => {
       role: user.role,
     },
     getJwtSecret(),
-    { expiresIn: '7d' }
+    {expiresIn:'7d',jwtid:require('node:crypto').randomUUID()}
   );
 };
 

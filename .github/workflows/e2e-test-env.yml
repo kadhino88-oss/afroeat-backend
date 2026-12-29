@@ -1,31 +1,40 @@
 name: Test de bout en bout (environnement de TEST)
-# Special manual branch for browser role regression. Main's workflow is unchanged.
 on:
   workflow_dispatch:
+    inputs:
+      confirmation:
+        required: true
+        description: "Enter exactly QA-LOGOUT-INDEX"
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: afroeat-integrated-qa-single
+  cancel-in-progress: false
 jobs:
-  e2e-ui-recette:
+  qa-logout-index:
+    if: github.event.inputs.confirmation == 'QA-LOGOUT-INDEX'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - name: Checkout isolated branch
-        uses: actions/checkout@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-      - name: Install locked app dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install pinned browser test harness
-        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
-      - name: Install Chromium on runner
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-      - name: Browser role regression on TEST only
+      - name: Isolated branch and syntax guards
+        run: |
+          set -eu
+          test "${GITHUB_REF_NAME}" = qa/session-logout-restore-20261229
+          node --check scripts/qa-session-index.cjs
+          node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
+      - name: Install backend dependencies locked
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Exact candidate revocation tests, no credentials
+        run: |
+          node --test tests/sessionRevocations.test.js
+          JWT_SECRET=synthetic-test-secret-not-a-real-secret-0123456789 node -e 'const a=require("node:assert/strict");const layers=require("./routes/userRoutes").stack.filter(l=>l.route?.path==="/logout"&&l.route.methods.post);a.equal(layers.length,1);a.equal(layers[0].route.stack[0].handle,require("./middleware/authMiddleware").logoutSession);console.log("QA-INDEX PASS exact POST /logout handler");'
+      - name: Strict TEST-only revocation index preflight and provision if absent
         env:
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-        run: node scripts/ui-role-recette.cjs
+          TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
+        run: node scripts/qa-session-index.cjs
