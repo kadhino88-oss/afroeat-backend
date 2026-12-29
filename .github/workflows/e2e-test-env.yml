@@ -1,31 +1,75 @@
 name: Test de bout en bout (environnement de TEST)
-# Special manual branch for browser role regression. Main's workflow is unchanged.
 on:
   workflow_dispatch:
+    inputs:
+      confirmation:
+        required: true
+        description: "Enter exactly QA-MENU-MONGO-LOCAL"
+        type: string
 permissions:
   contents: read
+concurrency:
+  group: afroeat-menu-local-mongo-ci
+  cancel-in-progress: false
 jobs:
-  e2e-ui-recette:
+  qa-menu-mongo-local:
+    if: github.event.inputs.confirmation == 'QA-MENU-MONGO-LOCAL'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout isolated branch
-        uses: actions/checkout@v7
+      - name: Checkout exact candidate QA branch and parent
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          fetch-depth: 2
           persist-credentials: false
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - name: Checkout exact reviewed Web parent
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          node-version: 22
-          cache: npm
-      - name: Install locked app dependencies
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Install pinned browser test harness
-        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
-      - name: Install Chromium on runner
-        run: ./node_modules/.bin/playwright install --with-deps chromium
-      - name: Browser role regression on TEST only
-        env:
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-        run: node scripts/ui-role-recette.cjs
+          repository: kadhino88-oss/afroeat-app
+          ref: c6960edfd73164fafe963c3b245769a6f8224c54
+          path: current-frontend
+          persist-credentials: false
+      - name: Verify locked branch and exact source blobs
+        shell: bash
+        run: |
+          set -eu
+          test "${GITHUB_REF_NAME}" = qa/menu-visibility-mongo-20261229
+          test "$(git rev-parse HEAD^)" = 0fa3408fe4e92c90e775e530df742cfb6467bd77
+          test "$(git rev-parse '0fa3408fe4e92c90e775e530df742cfb6467bd77^{tree}')" = 7592968ab3b1d8be4fe824f7004e210295bd9e1a
+          node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
+          git show 0fa3408fe4e92c90e775e530df742cfb6467bd77:routes/menuRoutes.js > routes/menuRoutes.ci-before.js
+          cp scripts/qa-menu-stage1.js routes/menuRoutes.ci-stage1.js
+          test "$(git hash-object routes/menuRoutes.ci-before.js)" = c94e053a5f4c9a47a4ec49d29c7a6f5a791f520c
+          test "$(git hash-object routes/menuRoutes.ci-stage1.js)" = 7709d82fd84e000dacd3eb9fc3ea8e3da4e49f44
+          test "$(git hash-object routes/menuRoutes.js)" = 95c4bc91bac4800631ca4632d41c7c24335eaaa8
+          node --check scripts/qa-menu-mongo.cjs
+          cd current-frontend
+          test "$(git rev-parse HEAD)" = c6960edfd73164fafe963c3b245769a6f8224c54
+          test "$(git rev-parse HEAD^{tree})" = 9d7d4ec39eedec67a89c0bdfee1275d61f9d71e7
+          test "$(git hash-object server/webSessionGateway.cjs)" = 368b0bf229ae60f8fca3bc76d7d17e61dfd92b37
+          cp server/webSessionGateway.cjs server/webSessionGateway.ci-before.cjs
+          cp "$GITHUB_WORKSPACE/scripts/qa-menu-web-patched.cjs" server/webSessionGateway.cjs
+          test "$(git hash-object server/webSessionGateway.cjs)" = 6dd70713714fba172b9f0d12a86e1205849419e6
+          printf '%s\n' "QA-MENU SOURCES PASS exact reviewed parents, patch1, final backend, patched BFF"
+      - name: Install locked backend dependencies
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Start disposable loopback Mongo 7 single-node replica set
+        shell: bash
+        run: |
+          set -eu
+          docker run -d --rm --name afroeat-menu-ci --network host mongo:7.0 --replSet rs0 --bind_ip 127.0.0.1 --port 27017
+          for n in $(seq 1 40); do
+            if docker exec afroeat-menu-ci mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec afroeat-menu-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for n in $(seq 1 40); do
+            if docker exec afroeat-menu-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Real Mongoose models, HTTP auth, BFF, menu and legacy regressions
+        run: node scripts/qa-menu-mongo.cjs current-frontend
+      - name: Remove disposable Mongo container
+        if: always()
+        run: docker rm -f afroeat-menu-ci || true
