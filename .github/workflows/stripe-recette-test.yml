@@ -1,80 +1,114 @@
-name: Recette Stripe en mode TEST
-
-# Bouton manuel. Rejoue les paiements en MODE TEST contre l'API de TEST (jamais la production) : carte acceptée,
-# carte refusée, remboursement, paiement après annulation, litige, webhook rejoué.
-# Les secrets sont lus au niveau du DÉPÔT (Settings > Secrets and variables > Actions > onglet « Secrets ») :
-#   STRIPE_TEST_SECRET_KEY (ou STRIPE_SECRET_KEY) = clé sk_test_…   (obligatoire, une clé réelle est refusée)
-#   STRIPE_TEST_WEBHOOK_SECRET = whsec_… du point de réception de TEST (facultatif : active le test du webhook rejoué)
-# Secrets du dépôt déjà utilisés par le test de bout en bout : TEST_MONGO_URI et TEST_OWNER_PASSWORD.
-# Aucune clé ni aucun jeton n'est affiché.
+name: Recette retour carte WebKit locale (aucun fournisseur)
 on:
   workflow_dispatch:
-
+    inputs:
+      confirmation:
+        required: true
+        type: string
+      expected_commit:
+        required: true
+        type: string
+      run_id:
+        required: true
+        type: string
 permissions:
   contents: read
-
 concurrency:
-  group: stripe-recette-test
+  group: afroeat-card-return-local
   cancel-in-progress: false
-
 jobs:
-  recette:
+  card-return-local:
+    if: github.repository == 'kadhino88-oss/afroeat-backend' && github.ref == 'refs/heads/qa/card-return-webkit-local-20261229' && github.event.inputs.confirmation == 'QA-CARD-RETURN-WEBKIT-NO-PROVIDER'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 18
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kadhino88-oss/afroeat-app
+          ref: fbd6ba8138e5c497e7e75d891e167233b390ce38
+          path: current-frontend
+          persist-credentials: false
+      - name: Verify exact parents, reviewed UI patch and branch deployment lock
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          QA_HOSTED_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$QA_HOSTED_RUN_ID" =~ ^[a-f0-9]{32}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          test "$(git rev-parse HEAD^)" = 63f028878a3741a46bef2cbda908b676d90a33fd
+          test "$(git rev-parse '63f028878a3741a46bef2cbda908b676d90a33fd^{tree}')" = d295627a695ac23b63c7f90f2e5cb1ceddffde6e
+          test "$(git hash-object controllers/savedCardController.js)" = 94127dedb465c7df5dde8077cb644d36a20f8d7d
+          test "$(git hash-object utils/stripeCustomerBinding.js)" = 2bc673a7f2db591a6bb4a8dfbed498f3f5b81462
+          node -e 'if(require("./vercel.json").git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
+          node --check scripts/return-only-webkit.cjs
+          cd current-frontend
+          test "$(git rev-parse HEAD)" = fbd6ba8138e5c497e7e75d891e167233b390ce38
+          test "$(git rev-parse HEAD^{tree})" = d0616316d63cc58a9886ba9bbbe3e666e1f8addc
+          test "$(git hash-object app/profile/payment.js)" = 00c2b736bca8f6b96d3de8ced000aa5e61adc9df
+          test "$(git hash-object app/auth/login.js)" = b53dbb589a0a58ea5976c33dd4015454b120a2d8
+          test "$(git hash-object app/profile/_layout.js)" = d586cc56c0a7c28a7c6785a84215a7b419c6fc65
+          test "$(git hash-object server/webSessionGateway.cjs)" = 1c31307b06e1985d4c059fd86438c1a6e204d749
+          cp ../scripts/hosted-card-layout-candidate.js app/profile/_layout.js
+          cp ../scripts/hosted-card-payment-candidate.js app/profile/payment.js
+          cp ../scripts/hosted-card-login-candidate.js app/auth/login.js
+          test "$(git hash-object app/profile/_layout.js)" = 79c91222bdc5be1a99f1b14a1866e6c3d80f2eac
+          test "$(git hash-object app/profile/payment.js)" = fefe4d26a9eb18ed9f5a85cd88e495620410a0d7
+          test "$(git hash-object app/auth/login.js)" = ee1d8c30800247eef3829ce8410e0155ee7ada3e
+          echo 'PASS exact backend, Web parent and reviewed UI blobs'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Vérifier les secrets (jamais la vraie base, clé de test seulement)
-        env:
-          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-          PLACES_MONGO_URI: ${{ secrets.PLACES_MONGO_URI }}
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          package-manager-cache: false
+      - name: Install exact locked dependencies and pinned WebKit harness
         run: |
-          if [ -z "$TEST_MONGO_URI" ] || [ -z "$TEST_OWNER_PASSWORD" ]; then
-            echo "::error::Secrets TEST_MONGO_URI et TEST_OWNER_PASSWORD requis."
-            exit 1
-          fi
-          if [ "$TEST_MONGO_URI" = "$PLACES_MONGO_URI" ]; then
-            echo "::error::TEST_MONGO_URI est identique à la vraie base : refusé."
-            exit 1
-          fi
-          KEY="${STRIPE_TEST_SECRET_KEY:-$STRIPE_SECRET_KEY}"
-          case "$KEY" in
-            sk_test_*|rk_test_*) ;;
-            sk_live_*|rk_live_*) echo "::error::Clé Stripe RÉELLE détectée dans l'environnement : refusé."; exit 1 ;;
-            *)
-              # Diagnostic : on n'indique que l'état (renseigné ou vide) des noms attendus, jamais de valeur.
-              for NAME in STRIPE_TEST_SECRET_KEY STRIPE_SECRET_KEY; do
-                if [ -n "${!NAME}" ]; then echo "$NAME : renseigné mais ne commence pas par sk_test_ / rk_test_"; else echo "$NAME : vide ou absent pour ce job"; fi
-              done
-              echo "::error::Aucune clé Stripe de test (sk_test_…) visible : ajoute un SECRET (onglet Secrets, pas Variables, onglet Actions) nommé exactement STRIPE_TEST_SECRET_KEY dans ce dépôt (afroeat-backend)."
-              exit 1 ;;
-          esac
-      - name: Attester le mode de recette distant avant toute modification
+          npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+          npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          ./node_modules/.bin/playwright install --with-deps webkit
+          cd current-frontend
+          npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+      - name: Export exact Web UI (no Stripe secrets)
+        working-directory: current-frontend
         env:
-          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
+          EXPO_PUBLIC_APP_ENV: preview
+          EXPO_PUBLIC_API_URL: https://afroeat-api-test.vercel.app/api
+          CI: '1'
+          EXPO_NO_TELEMETRY: '1'
         run: |
-          node -e 'require("./utils/testEnvironmentGuard").assertTestApiReady("https://afroeat-api-test.vercel.app/api", process.env.HEALTH_DETAILS_TOKEN).catch(error => {console.error(error.message); process.exitCode = 1})'
-      - name: Préparer les comptes et le menu de test
+          ./node_modules/.bin/expo export --platform web
+          test -f dist/profile/payment.html
+          test -f dist/auth/login.html
+      - name: Create disposable TLS trust and loopback Mongo replica
+        run: |
+          set -eu
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost'             -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'             -addext 'basicConstraints=critical,CA:TRUE'             -keyout /tmp/afroeat-hosted-tls.key -out /tmp/afroeat-hosted-tls.crt >/dev/null 2>&1
+          sudo cp /tmp/afroeat-hosted-tls.crt /usr/local/share/ca-certificates/afroeat-hosted-qa.crt
+          sudo update-ca-certificates >/dev/null
+          docker run -d --rm --name afroeat-hosted-ci --network host mongo:7.0 --replSet rs0 --bind_ip 127.0.0.1 --port 27017
+          for n in $(seq 1 40); do
+            if docker exec afroeat-hosted-ci mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          docker exec afroeat-hosted-ci mongosh --quiet --eval 'rs.initiate({_id:"rs0",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for n in $(seq 1 40); do
+            if docker exec afroeat-hosted-ci mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -q true; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Actual WebKit return and real local auth, no provider
+        timeout-minutes: 6
         env:
-          AFROEAT_ENV: staging
-          MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-        run: node scripts/seed-test-restaurant.js
-      - name: Recette des paiements sur l'API de test
-        env:
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
-          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
-          STRIPE_TEST_WEBHOOK_SECRET: ${{ secrets.STRIPE_TEST_WEBHOOK_SECRET }}
-          HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-        run: node scripts/stripe-recette.js
+          QA_RETURN_CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/return-only-webkit.cjs
+      - name: Remove ephemeral database and TLS material
+        if: always()
+        run: |
+          docker rm -f afroeat-hosted-ci || true
+          sudo rm -f /usr/local/share/ca-certificates/afroeat-hosted-qa.crt
+          sudo update-ca-certificates --fresh >/dev/null 2>&1 || true
+          rm -f /tmp/afroeat-hosted-tls.key /tmp/afroeat-hosted-tls.crt

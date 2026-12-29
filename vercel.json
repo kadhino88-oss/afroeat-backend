@@ -29,7 +29,8 @@
       "livraison/afroeat-idempotence-live-20261228": false,
       "livraison/afroeat-order-safety-20261228": false,
       "livraison/afroeat-menu-securite-20261229": false,
-      "livraison/afroeat-activation-commerciale-20261229": false
+      "livraison/afroeat-activation-commerciale-20261229": false,
+      "qa/card-return-webkit-local-20261229": false
     }
   },
   "buildCommand": "npm run check:syntax",
