@@ -4,7 +4,7 @@ on:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-LOGOUT-INDEX"
+        description: "Enter exactly QA-ADMIN-PREFLIGHT"
         type: string
 permissions:
   contents: read
@@ -12,29 +12,24 @@ concurrency:
   group: afroeat-integrated-qa-single
   cancel-in-progress: false
 jobs:
-  qa-logout-index:
-    if: github.event.inputs.confirmation == 'QA-LOGOUT-INDEX'
+  qa-admin-preflight:
+    if: github.event.inputs.confirmation == 'QA-ADMIN-PREFLIGHT'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Isolated branch and syntax guards
+      - name: exact branch and syntax guard
         run: |
           set -eu
-          test "${GITHUB_REF_NAME}" = qa/session-logout-restore-20261229
-          node --check scripts/qa-session-index.cjs
+          test "${GITHUB_REF_NAME}" = qa/admin-mfa-preflight-20261229
+          node --check scripts/qa-admin-mfa-preflight.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
-      - name: Install backend dependencies locked
-        run: npm ci --ignore-scripts --no-fund --no-audit
-      - name: Exact candidate revocation tests, no credentials
-        run: |
-          node --test tests/sessionRevocations.test.js
-          JWT_SECRET=synthetic-test-secret-not-a-real-secret-0123456789 node -e 'const a=require("node:assert/strict");const layers=require("./routes/userRoutes").stack.filter(l=>l.route?.path==="/logout"&&l.route.methods.post);a.equal(layers.length,1);a.equal(layers[0].route.stack[0].handle,require("./middleware/authMiddleware").logoutSession);console.log("QA-INDEX PASS exact POST /logout handler");'
-      - name: Strict TEST-only revocation index preflight and provision if absent
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Read-only aggregate counts QA only
         env:
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-        run: node scripts/qa-session-index.cjs
+        run: node scripts/qa-admin-mfa-preflight.cjs
