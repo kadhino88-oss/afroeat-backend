@@ -4,7 +4,7 @@ on:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-DIAG-ONE"
+        description: "Enter exactly QA-CONFIRM-REFUND"
         type: string
 permissions:
   contents: read
@@ -12,8 +12,8 @@ concurrency:
   group: afroeat-integrated-qa-single
   cancel-in-progress: false
 jobs:
-  qa-read-exact-fixture:
-    if: github.event.inputs.confirmation == 'QA-DIAG-ONE'
+  qa-confirm-refund-cleanup:
+    if: github.event.inputs.confirmation == 'QA-CONFIRM-REFUND'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,14 +25,14 @@ jobs:
         shell: bash
         run: |
           set -eu
-          case "${GITHUB_REF_NAME}" in qa/diag-one-*) ;; *) exit 1 ;; esac
-          node --check scripts/qa-read-exact-fixture.cjs
+          case "${GITHUB_REF_NAME}" in qa/confirm-refund-*) ;; *) exit 1 ;; esac
+          node --check scripts/qa-confirm-refund-cleanup.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
       - name: Install existing locked dependencies without scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Read exact TEST fixture only, no mutation
+      - name: Confirm existing refund with Stripe GET only and anonymize exact QA fixture
         env:
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-        run: node scripts/qa-read-exact-fixture.cjs
+        run: node scripts/qa-confirm-refund-cleanup.cjs

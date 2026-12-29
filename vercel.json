@@ -21,7 +21,8 @@
       "qa/push-suppression-20261229": false,
       "qa/integrated-stripe-20261229": false,
       "qa/reconcile-one-20261229": false,
-      "qa/diag-one-20261229": false
+      "qa/diag-one-20261229": false,
+      "qa/confirm-refund-20261229": false
     }
   },
   "buildCommand": "npm run check:syntax",
