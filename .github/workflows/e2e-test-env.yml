@@ -4,7 +4,7 @@ on:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-UI-ROLES-V2"
+        description: "Enter exactly QA-UI-LOGOUT"
         type: string
 permissions:
   contents: read
@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   qa-ui-role-workspaces:
-    if: github.event.inputs.confirmation == 'QA-UI-ROLES-V2'
+    if: github.event.inputs.confirmation == 'QA-UI-LOGOUT'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -32,8 +32,8 @@ jobs:
         shell: bash
         run: |
           set -eu
-          case "${GITHUB_REF_NAME}" in qa/ui-roles-v2-*) ;; *) exit 1 ;; esac
-          node --check scripts/qa-role-ui-v2.cjs
+          case "${GITHUB_REF_NAME}" in qa/ui-logout-*) ;; *) exit 1 ;; esac
+          node --check scripts/qa-ui-logout.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
           cd current-frontend
           test "$(git rev-parse HEAD)" = 174b500589056775b3955a153abcd0e547cb98db
@@ -56,5 +56,4 @@ jobs:
         env:
           TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
-          TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-        run: node scripts/qa-role-ui-v2.cjs current-frontend
+        run: node scripts/qa-ui-logout.cjs current-frontend
