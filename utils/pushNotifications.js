@@ -36,6 +36,10 @@ const getExpo = () => {
  * @param {{ title: string, body: string, data?: object }} payload
  */
 const sendPushToUser = async (userId, { title, body, data = {} } = {}) => {
+  // QA must never send a real device notification, even if a test account
+  // retains an Expo token or Stripe TEST is accidentally misconfigured.
+  // Check the explicit staging environment before looking up any recipient.
+  if (String(process.env.AFROEAT_ENV || '').trim().toLowerCase() === 'staging') return;
   try {
     if (!userId || !title || !body) {
       return;
