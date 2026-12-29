@@ -4,7 +4,7 @@ on:
     inputs:
       confirmation:
         required: true
-        description: "Enter exactly QA-RECONCILE-ONE"
+        description: "Enter exactly QA-DIAG-ONE"
         type: string
 permissions:
   contents: read
@@ -12,8 +12,8 @@ concurrency:
   group: afroeat-integrated-qa-single
   cancel-in-progress: false
 jobs:
-  qa-reconcile-exact-fixture:
-    if: github.event.inputs.confirmation == 'QA-RECONCILE-ONE'
+  qa-read-exact-fixture:
+    if: github.event.inputs.confirmation == 'QA-DIAG-ONE'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -25,15 +25,14 @@ jobs:
         shell: bash
         run: |
           set -eu
-          case "${GITHUB_REF_NAME}" in qa/reconcile-one-*) ;; *) exit 1 ;; esac
-          node --check scripts/qa-reconcile-one.cjs
+          case "${GITHUB_REF_NAME}" in qa/diag-one-*) ;; *) exit 1 ;; esac
+          node --check scripts/qa-read-exact-fixture.cjs
           node -e 'const v=require("./vercel.json");if(v.git?.deploymentEnabled?.[process.env.GITHUB_REF_NAME]!==false)process.exit(1)'
       - name: Install existing locked dependencies without scripts
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Reconcile exact TEST fixture only, never create order or payment
+      - name: Read exact TEST fixture only, no mutation
         env:
-          TEST_OWNER_PASSWORD: ${{ secrets.TEST_OWNER_PASSWORD }}
           TEST_HEALTH_DETAILS_TOKEN: ${{ secrets.TEST_HEALTH_DETAILS_TOKEN }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           TEST_MONGO_URI: ${{ secrets.TEST_MONGO_URI }}
-        run: node scripts/qa-reconcile-one.cjs
+        run: node scripts/qa-read-exact-fixture.cjs
