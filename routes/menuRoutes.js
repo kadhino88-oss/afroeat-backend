@@ -144,7 +144,21 @@ const getEmbeddedRestaurantMenu = (restaurantDoc) => {
   return [];
 };
 
-const getRestaurantOr404 = async (restaurantId, res) => {
+// Public reads never expose disabled merchants or unavailable dishes. The existing
+// management query requires a validated principal and ownership, separate from affiliation.
+const managementRead = req => req.query.includeUnavailable === 'true' || req.query.available === 'false';
+const validateReadQuery = (req, res, next) => {
+  for (const [key, value] of Object.entries(req.query)) {
+    if (!/^[A-Za-z][A-Za-z0-9_]{0,60}$/.test(key) || typeof value !== 'string') {
+      return res.status(400).json({ success: false, message: 'Filtre invalide.' });
+    }
+  }
+  if (managementRead(req)) {
+    return protect(req, res, () => allowRoles('admin', 'restaurant')(req, res, next));
+  }
+  return next();
+};
+const getRestaurantOr404 = async (restaurantId, res, req) => {
   if (!restaurantId || !isValidObjectId(restaurantId)) {
     res.status(400).json({
       success: false,
@@ -153,10 +167,10 @@ const getRestaurantOr404 = async (restaurantId, res) => {
     return null;
   }
 
-  const restaurant = await Restaurant.findById(restaurantId)
-    .select('_id owner name cuisine address image coverImage menu menus');
+  const restaurant = await Restaurant.findOne({ _id: restaurantId, ...(!managementRead(req) ? { isActive: true } : {}) })
+    .select('_id owner name cuisine address image coverImage menu menus isActive');
 
-  if (!restaurant) {
+  if (!restaurant || (!managementRead(req) && restaurant.isActive !== true)) {
     res.status(404).json({
       success: false,
       message: 'Restaurant introuvable.',
@@ -164,6 +178,11 @@ const getRestaurantOr404 = async (restaurantId, res) => {
     return null;
   }
 
+  if (managementRead(req) && req.user.role !== 'admin' &&
+      String(restaurant.owner || '') !== String(req.user._id)) {
+    res.status(403).json({ success: false, message: 'Accès refusé.' });
+    return null;
+  }
   return restaurant;
 };
 
@@ -429,7 +448,7 @@ router.post(
  * - ?popular=true
  * - ?recommended=true
  */
-router.get('/', async (req, res) => {
+router.get('/', validateReadQuery, async (req, res) => {
   try {
     const {
       available,
@@ -451,10 +470,13 @@ router.get('/', async (req, res) => {
       });
     }
 
+    if (managementRead(req) && !targetRestaurantId) {
+      return res.status(400).json({ success: false, message: 'ID restaurant obligatoire.' });
+    }
     let restaurantDoc = null;
 
     if (targetRestaurantId) {
-      restaurantDoc = await getRestaurantOr404(targetRestaurantId, res);
+      restaurantDoc = await getRestaurantOr404(targetRestaurantId, res, req);
       if (!restaurantDoc) return;
     }
 
@@ -469,6 +491,10 @@ router.get('/', async (req, res) => {
       recommended,
     });
 
+    if (!targetRestaurantId) {
+      const active = await Restaurant.find({ isActive: true }).select('_id');
+      filter.restaurant = { $in: active.map(item => item._id) };
+    }
     let items = await getMenuItemsFromDb(filter);
 
     /**
@@ -477,7 +503,7 @@ router.get('/', async (req, res) => {
      * ses plats dans restaurant.menu / restaurant.menus,
      * on les renvoie aussi pour ne pas casser le front.
      */
-    if (targetRestaurantId && items.length === 0 && restaurantDoc) {
+    if (targetRestaurantId && items.length === 0 && restaurantDoc && !(await MenuItem.exists({ restaurant: restaurantDoc._id }))) {
       const embeddedMenu = getEmbeddedRestaurantMenu(restaurantDoc)
         .map((item) => normalizeFallbackMenuItem(item, restaurantDoc))
         .filter(Boolean);
@@ -536,12 +562,12 @@ router.get('/', async (req, res) => {
  * GET MENU ITEMS BY RESTAURANT
  * =========================================================
  */
-router.get('/restaurant/:restaurantId', async (req, res) => {
+router.get('/restaurant/:restaurantId', validateReadQuery, async (req, res) => {
   const { restaurantId } = req.params;
   const { includeUnavailable, available, category, cuisine, popular, recommended } = req.query;
 
   try {
-    const restaurantDoc = await getRestaurantOr404(restaurantId, res);
+    const restaurantDoc = await getRestaurantOr404(restaurantId, res, req);
     if (!restaurantDoc) return;
 
     const filter = buildMenuFilterFromQuery({
@@ -556,7 +582,7 @@ router.get('/restaurant/:restaurantId', async (req, res) => {
 
     let items = await getMenuItemsFromDb(filter);
 
-    if (items.length === 0) {
+    if (items.length === 0 && !(await MenuItem.exists({ restaurant: restaurantDoc._id }))) {
       const embeddedMenu = getEmbeddedRestaurantMenu(restaurantDoc)
         .map((item) => normalizeFallbackMenuItem(item, restaurantDoc))
         .filter(Boolean);
@@ -615,7 +641,7 @@ router.get('/restaurant/:restaurantId', async (req, res) => {
  * GET ONE MENU ITEM
  * =========================================================
  */
-router.get('/:id', async (req, res) => {
+router.get('/:id', validateReadQuery, async (req, res) => {
   const { id } = req.params;
 
   try {
@@ -626,17 +652,16 @@ router.get('/:id', async (req, res) => {
       });
     }
 
-    const item = await MenuItem.findById(id).populate(
+    const item = await MenuItem.findOne({ _id: id, ...(!managementRead(req) ? { available: true } : {}) }).populate(
       'restaurant',
       'name cuisine address image coverImage owner'
     );
 
-    if (!item) {
-      return res.status(404).json({
-        success: false,
-        message: 'Plat introuvable.',
-      });
+    const parentId = item?.restaurant?._id || item?.restaurant;
+    if (!item || !parentId || (!managementRead(req) && item.available !== true)) {
+      return res.status(404).json({ success: false, message: 'Plat introuvable.' });
     }
+    if (!(await getRestaurantOr404(parentId, res, req))) return;
 
     return res.status(200).json({
       success: true,
