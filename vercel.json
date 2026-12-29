@@ -23,7 +23,8 @@
       "qa/reconcile-one-20261229": false,
       "qa/diag-one-20261229": false,
       "qa/confirm-refund-20261229": false,
-      "qa/ui-roles-20261229": false
+      "qa/ui-roles-20261229": false,
+      "qa/ui-roles-v2-20261229": false
     }
   },
   "buildCommand": "npm run check:syntax",
