@@ -7,7 +7,12 @@
  *   MAIL_FROM       expéditeur vérifié, ex. "AfroEat <no-reply@afroeat.app>"
  * Sans configuration, l'envoi est simplement ignoré (reason: NOT_CONFIGURED).
  */
+const { isStagingSandbox } = require('./runtimeEnvironment');
+
 const sendMail = async ({ to, subject, text }, fetchImpl = fetch) => {
+  // A sandbox order or partner application must never send real notifications,
+  // even when the test project shares a configured transactional mail provider.
+  if (isStagingSandbox()) return { sent: false, reason: 'TEST_SANDBOX_SUPPRESSED' };
   const apiKey = String(process.env.RESEND_API_KEY || '').trim();
   const from = String(process.env.MAIL_FROM || '').trim();
   if (!apiKey || !from) return { sent: false, reason: 'NOT_CONFIGURED' };

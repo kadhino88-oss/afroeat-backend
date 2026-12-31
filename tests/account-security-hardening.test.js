@@ -12,38 +12,21 @@ const response = () => ({
   json(body) { this.body = body; return this; },
 });
 
-test('email change requires fresh password proof; existing profile edits do not', async (t) => {
-  const data = { _id: 'user-example', name: 'Fixture', email: 'old@example.invalid' };
-  t.mock.method(User, 'findById', () => ({
-    select: async (projection) => projection === '+password'
-      ? { matchPassword: async (value) => value === 'valid-test-password' } : data,
-  }));
-  t.mock.method(User, 'findOne', async () => null);
-  const write = t.mock.method(User, 'findByIdAndUpdate', (_id, updates) => ({
-    select: async () => ({ ...data, ...updates }),
-  }));
-  const user = { id: data._id };
-  for (const currentPassword of [undefined, 'wrong-test-password']) {
-    const res = response();
-    await updateMe({ user, body: { email: 'new@example.invalid', currentPassword } }, res);
-    assert.equal(res.statusCode, 403);
-    assert.equal(res.body.code, 'EMAIL_REAUTH_REQUIRED');
+test('email change needs verified new mailbox; ordinary profile edits remain available', async (t) => {
+  const data={_id:'user-example',name:'Fixture',email:'old@example.invalid',role:'client',accountStatus:'active'};
+  t.mock.method(User,'findById',()=>({select:async()=>data}));
+  const write=t.mock.method(User,'findOneAndUpdate',(_filter,update)=>({select:async()=>({...data,...update.$set})}));
+  const user={id:data._id};
+  for(const currentPassword of [undefined,'wrong-test-password','valid-test-password']){
+    const r=response();
+    await updateMe({user,body:{email:'new@example.invalid',currentPassword}},r);
+    assert.equal(r.statusCode,403);assert.equal(r.body.code,'EMAIL_CHANGE_VERIFICATION_REQUIRED');
   }
-  assert.equal(write.mock.callCount(), 0);
-
-  const ordinary = response();
-  await updateMe({ user, body: { address: 'Test street', email: data.email } }, ordinary);
-  assert.equal(ordinary.statusCode, 200);
-  assert.equal(write.mock.calls[0].arguments[1].email, undefined);
-
-  const verified = response();
-  await updateMe({ user, body: { email: 'new@example.invalid', currentPassword: 'valid-test-password' } }, verified);
-  assert.equal(verified.statusCode, 200);
-  const updates = write.mock.calls[1].arguments[1];
-  assert.equal(updates.email, 'new@example.invalid');
-  assert.equal(updates.passwordResetTokenHash, '');
-  assert.equal(updates.passwordResetExpires, null);
-  assert.equal(updates.currentPassword, undefined);
+  assert.equal(write.mock.callCount(),0);
+  const ordinary=response();
+  await updateMe({user,body:{address:'Test street',email:data.email}},ordinary);
+  assert.equal(ordinary.statusCode,200);
+  assert.deepEqual(write.mock.calls[0].arguments[1],{$set:{address:'Test street'}});
 });
 
 test('restaurant assignment directory omits and does not search courier contacts', async (t) => {

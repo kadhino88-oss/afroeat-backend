@@ -1,5 +1,6 @@
 const express = require('express');
 const rateLimit = require('express-rate-limit');
+const { createAuthLimiter } = require('../middleware/sharedAuthRateLimit');
 
 const router = express.Router();
 
@@ -26,6 +27,9 @@ const {
 } = require('../controllers/partnerApplicationController');
 
 const {
+  createExtraRequest,
+  listExtraRequests,
+  revokeExtraRequest,
   listDocuments: listVerificationDocuments,
   getDocumentFile: getVerificationDocumentFile,
   reviewDocument: reviewVerificationDocument,
@@ -91,10 +95,18 @@ router.patch('/errors/:id/resolve', monitoring.resolveError);
 
 // Double authentification de l'administrateur connecté.
 const twoFactor = require('../controllers/twoFactorController');
+const adminTwoFactorLimiter = createAuthLimiter('admin-2fa-change', {
+  windowMs: 5 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 5 : 50,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: req => String(req.user?._id || req.user?.id || ''),
+  message: { success: false, message: 'Trop de tentatives. Réessaie dans quelques minutes.' },
+});
 router.get('/2fa/status', twoFactor.status);
-router.post('/2fa/setup', twoFactor.setup);
-router.post('/2fa/enable', twoFactor.enable);
-router.post('/2fa/disable', twoFactor.disable);
+router.post('/2fa/setup', adminTwoFactorLimiter, twoFactor.setup);
+router.post('/2fa/enable', adminTwoFactorLimiter, twoFactor.enable);
+router.post('/2fa/disable', adminTwoFactorLimiter, twoFactor.disable);
 
 /**
  * Dashboard
@@ -121,6 +133,14 @@ router.post('/partner-applications/:id/invite', createInvite);
  */
 router.get('/restaurants', getAdminRestaurants);
 router.get('/restaurants/:id', getAdminRestaurantById);
+// Same shared anti-replay/MFA-change limiter, separate namespace and no generic field edits.
+const activationLimiter = createAuthLimiter('admin-commercial-activation', {
+  windowMs: 5 * 60 * 1000, max: 5, standardHeaders: true, legacyHeaders: false,
+  keyGenerator: req => String(req.user?._id || ''),
+  message: { success:false, message:'Trop de tentatives. Réessaie dans quelques minutes.' },
+});
+router.post('/restaurants/:id/activate-commercial', activationLimiter,
+  require('../controllers/commercialActivationController').activateRestaurantCommercially);
 
 /**
  * Drivers
@@ -167,6 +187,9 @@ router.get('/orders/:id', getAdminOrderById);
  */
 // Pièces justificatives des partenaires (fichiers chiffrés, consultations tracées).
 router.get('/verification', listVerificationDocuments);
+router.post('/verification/requests', createExtraRequest);
+router.get('/verification/requests/:userId', listExtraRequests);
+router.post('/verification/requests/revoke', revokeExtraRequest);
 router.get('/verification/:id/file', getVerificationDocumentFile);
 router.patch('/verification/:id', reviewVerificationDocument);
 

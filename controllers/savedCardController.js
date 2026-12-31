@@ -18,6 +18,7 @@
  * - sans clé Stripe configurée : 503, comme les autres routes de carte.
  */
 
+const { createCustomerBinding, stripeKeyMode, CustomerBindingError } = require('../utils/stripeCustomerBinding');
 const PAYMENT_METHOD_ID_PATTERN = /^pm_[A-Za-z0-9_]{6,120}$/;
 
 const stripeUnavailable = (res) =>
@@ -27,24 +28,23 @@ const stripeUnavailable = (res) =>
     message: 'Les paiements par carte sont temporairement indisponibles.',
   });
 
-// Message d'erreur Stripe pour les journaux serveur uniquement (clés masquées, jamais renvoyé au client).
-const safeStripeMessage = (error) =>
-  String(error?.raw?.message || error?.message || '')
-    .replace(/(sk|rk|pk)_(test|live)_[A-Za-z0-9]+/g, '$1_$2_***')
-    .slice(0, 300);
-
+// Ne journaliser que des catégories fixes, jamais de message Stripe, identifiant,
+// carte, clé, requête ou metadata. Les réponses publiques sont également fixes.
+const safeStripeMessage = (error) => error ? '[masqué]' : '';
 const stripeFailure = (res, error, context) => {
-  console.error(
-    `Cartes enregistrées — ${context} :`,
-    error?.type || error?.name,
-    error?.code || '',
-    error?.param || '',
-    safeStripeMessage(error)
-  );
+  if (error instanceof CustomerBindingError) {
+    const unavailable = error.code === 'CARD_SETUP_UNAVAILABLE';
+    return res.status(unavailable ? 503 : 409).json({
+      success: false, code: error.code,
+      message: unavailable
+        ? 'L’enregistrement de cartes est temporairement indisponible.'
+        : 'La référence du moyen de paiement doit être vérifiée. Contacte le support AfroEat.',
+    });
+  }
+  console.error(`Cartes enregistrées — ${context} : incident Stripe`);
   return res.status(502).json({
-    success: false,
-    code: 'STRIPE_ERROR',
-    message: 'Impossible de contacter le service de paiement. Réessaie dans un instant.',
+    success: false, code: 'STRIPE_ERROR',
+    message: 'Le service de paiement est temporairement indisponible. Réessaie dans un instant.',
   });
 };
 
@@ -116,46 +116,11 @@ const getSetupCurrency = () => {
   return /^[a-z]{3}$/.test(currency) ? currency : 'chf';
 };
 
-const createSavedCardController = ({ stripe, User }) => {
-  const readCustomerId = async (userId) => {
-    const user = await User.findById(userId).select('stripeCustomerId email name');
-    return { user, customerId: user?.stripeCustomerId || null };
-  };
-
-  const ensureCustomer = async (userId) => {
-    const { user, customerId } = await readCustomerId(userId);
-    if (!user) return null;
-    if (customerId) return customerId;
-
-    const customer = await stripe.customers.create({
-      email: user.email || undefined,
-      name: user.name || undefined,
-      metadata: { userId: String(userId), platform: 'afroeat' },
-    });
-
-    // Écriture conditionnelle : si une requête concurrente a déjà créé le client,
-    // on garde le sien et on supprime le doublon (au mieux).
-    const updated = await User.findOneAndUpdate(
-      {
-        _id: userId,
-        $or: [
-          { stripeCustomerId: { $exists: false } },
-          { stripeCustomerId: null },
-          { stripeCustomerId: '' },
-        ],
-      },
-      { stripeCustomerId: customer.id },
-      { new: true }
-    );
-
-    if (updated) return customer.id;
-
-    try {
-      await stripe.customers.del(customer.id);
-    } catch (error) {
-      console.error('Cartes enregistrées — doublon client non supprimé :', error?.message);
-    }
-    return (await readCustomerId(userId)).customerId;
+const createSavedCardController = ({ stripe, User, expectedLivemode = null, setupEnabled = true }) => {
+  const binding = createCustomerBinding({ stripe, User, expectedLivemode });
+  const ensureCustomer = (userId) => {
+    if (!setupEnabled) throw new CustomerBindingError('CARD_SETUP_UNAVAILABLE');
+    return binding.ensure(userId, { allowCreate: true, allowRepair: true });
   };
 
   /** Retourne la carte si elle appartient bien à ce client Stripe, sinon null. */
@@ -184,22 +149,25 @@ const createSavedCardController = ({ stripe, User }) => {
     if (!stripe) return stripeUnavailable(res);
 
     try {
-      const { customerId } = await readCustomerId(req.user._id);
-      if (!customerId) {
-        return res.status(200).json({ success: true, cards: [], defaultPaymentMethod: null });
+      const { state, customer } = await binding.read(req.user._id);
+      if (state === 'user_missing') return res.status(404).json({ success: false, message: 'Utilisateur introuvable.' });
+      if (state === 'empty' || state === 'missing') {
+        return res.status(200).json({ success: true, cards: [], defaultPaymentMethod: null,
+          ...(state === 'missing' ? { cardSetupStatus: 'relink_required' } : {}),
+          ...(!setupEnabled ? { cardSetupStatus: 'unavailable' } : {}),
+        });
       }
-
-      const [methods, customer] = await Promise.all([
-        stripe.paymentMethods.list({ customer: customerId, type: 'card', limit: 20 }),
-        stripe.customers.retrieve(customerId),
-      ]);
+      const methods = await stripe.paymentMethods.list({ customer: customer.id, type: 'card', limit: 20 });
       const defaultId = getDefaultPaymentMethodId(customer);
-      const cards = (methods?.data || []).map((item) => toPublicCard(item, defaultId));
+      const cards = (methods?.data || []).filter((item) => item?.type === 'card' &&
+        (typeof item.customer === 'string' ? item.customer : item.customer?.id) === customer.id)
+        .map((item) => toPublicCard(item, defaultId));
 
       return res.status(200).json({
         success: true,
         cards,
         defaultPaymentMethod: cards.some((card) => card.id === defaultId) ? defaultId : null,
+        ...(!setupEnabled ? { cardSetupStatus: 'unavailable' } : {}),
       });
     } catch (error) {
       return stripeFailure(res, error, 'liste');
@@ -291,8 +259,9 @@ const createSavedCardController = ({ stripe, User }) => {
     if (!PAYMENT_METHOD_ID_PATTERN.test(String(paymentMethodId || ''))) return invalidId(res);
 
     try {
-      const { customerId } = await readCustomerId(req.user._id);
-      if (!customerId) return notFound(res);
+      const { state, customer } = await binding.read(req.user._id);
+      if (state !== 'verified') return notFound(res);
+      const customerId = customer.id;
 
       const card = await findOwnedCard(customerId, paymentMethodId);
       if (!card) return notFound(res);
@@ -314,8 +283,9 @@ const createSavedCardController = ({ stripe, User }) => {
     if (!PAYMENT_METHOD_ID_PATTERN.test(String(paymentMethodId || ''))) return invalidId(res);
 
     try {
-      const { customerId } = await readCustomerId(req.user._id);
-      if (!customerId) return notFound(res);
+      const { state, customer } = await binding.read(req.user._id);
+      if (state !== 'verified') return notFound(res);
+      const customerId = customer.id;
 
       const card = await findOwnedCard(customerId, paymentMethodId);
       if (!card) return notFound(res);
@@ -331,12 +301,15 @@ const createSavedCardController = ({ stripe, User }) => {
   return { listSavedCards, createCardSetupIntent, createCardSetupSession, setDefaultSavedCard, removeSavedCard };
 };
 
+const expectedLivemode = stripeKeyMode(process.env.STRIPE_SECRET_KEY);
+const { isRealProduction, isStagingSandbox } = require('../utils/runtimeEnvironment');
+const setupEnabled = expectedLivemode === true ? isRealProduction() : expectedLivemode === false && (!isRealProduction() || isStagingSandbox());
 const defaultStripe = process.env.STRIPE_SECRET_KEY
   ? require('stripe')(process.env.STRIPE_SECRET_KEY)
   : null;
 
 module.exports = {
-  ...createSavedCardController({ stripe: defaultStripe, User: require('../models/User') }),
+  ...createSavedCardController({ stripe: setupEnabled ? defaultStripe : null, User: require('../models/User'), expectedLivemode, setupEnabled }),
   createSavedCardController,
   resolveReturnBase,
   toPublicCard,

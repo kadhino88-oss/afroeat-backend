@@ -7,6 +7,7 @@ const Restaurant = require('../models/Restaurant');
 const SupportTicket = require('../models/SupportTicket');
 const VerificationDocument = require('../models/VerificationDocument');
 const VerificationFile = require('../models/VerificationFile');
+const { inspectCustomer, stripeKeyMode } = require('../utils/stripeCustomerBinding');
 const { parseAddressInput, addAddress, removeAddress } = require('../utils/savedAddresses');
 const {
   ACTIVE_ORDER_STATUSES,
@@ -23,7 +24,7 @@ const deleteMyAccount = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Mot de passe et confirmation obligatoires.' });
     }
 
-    const user = await User.findById(req.user.id).select('+password');
+    const user = await User.findById(req.user.id).select('+password +profileAvatarData');
     if (!user) return res.status(404).json({ success: false, message: 'Utilisateur introuvable' });
 
     if (!canDeleteRole(user.role)) {
@@ -67,9 +68,10 @@ const deleteMyAccount = async (req, res) => {
     if (user.stripeCustomerId && process.env.STRIPE_SECRET_KEY) {
       try {
         const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-        await stripe.customers.del(user.stripeCustomerId);
+        const verified = await inspectCustomer({ stripe, customerId: user.stripeCustomerId, userId: user._id, expectedLivemode: stripeKeyMode(process.env.STRIPE_SECRET_KEY) });
+        if (verified.state === 'verified') await stripe.customers.del(verified.customer.id);
       } catch (error) {
-        console.error('Suppression client Stripe impossible :', error.message);
+        console.error('Suppression client Stripe impossible : référence non vérifiée ou service indisponible.');
       }
     }
 
@@ -89,7 +91,7 @@ const deleteMyAccount = async (req, res) => {
 // GET /api/users/me/export — copie des données personnelles (droit d'accès / portabilité).
 const exportMyData = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select('-password').lean();
+    const user = await User.findById(req.user.id).select('-password +profileAvatarData').lean();
     if (!user) return res.status(404).json({ success: false, message: 'Utilisateur introuvable' });
 
     const [orders, tickets] = await Promise.all([

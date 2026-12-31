@@ -15,7 +15,21 @@ require.cache[userPath] = {
   id: userPath, filename: userPath, loaded: true,
   exports: {
     findById: () => ({ select: async () => current }),
-    updateOne: async () => ({}),
+    updateOne: async (query, update) => {
+      const tf = current.twoFactor;
+      if (query['twoFactor.enabled'] !== undefined && query['twoFactor.enabled'] !== tf.enabled) return {modifiedCount:0};
+      if (update.$set?.['twoFactor.lastStep'] !== undefined) {
+        const step=update.$set['twoFactor.lastStep'];
+        if (tf.lastStep != null && tf.lastStep >= step) return {modifiedCount:0};
+        tf.lastStep=step;
+      }
+      if(update.$pull?.['twoFactor.backupCodeHashes']){
+        const hash=update.$pull['twoFactor.backupCodeHashes'];
+        if(!tf.backupCodeHashes.includes(hash)) return {modifiedCount:0};
+        tf.backupCodeHashes=tf.backupCodeHashes.filter(h=>h!==hash);
+      }
+      return {modifiedCount:1};
+    },
   },
 };
 const ctrl = require('../controllers/twoFactorController');
@@ -95,4 +109,19 @@ test('un jeton de session ordinaire ne peut pas servir de défi 2FA', async () =
 test("l'URL otpauth est compatible avec les applications d'authentification", () => {
   const url = totp.otpauthUrl('admin@afroeat.app', 'ABCDEF234567');
   assert.match(url, /^otpauth:\/\/totp\/AFROEAT%3Aadmin%40afroeat\.app\?secret=ABCDEF234567&issuer=AFROEAT/);
+});
+
+
+test('same TOTP in concurrent independent snapshots consumes only once', async () => {
+  const secret=totp.generateSecret(); current=makeUser(secret);
+  const snapshot=()=>({...current,twoFactor:{...current.twoFactor,backupCodeHashes:[...current.twoFactor.backupCodeHashes]}});
+  const code=totp.hotp(secret,totp.currentStep());
+  const result=await Promise.all([ctrl.checkCode(snapshot(),code),ctrl.checkCode(snapshot(),code)]);
+  assert.equal(result.filter(Boolean).length,1);
+});
+test('same backup code in concurrent independent snapshots consumes only once', async () => {
+  current=makeUser(totp.generateSecret(),['abcde-12345']);
+  const snapshot=()=>({...current,twoFactor:{...current.twoFactor,backupCodeHashes:[...current.twoFactor.backupCodeHashes]}});
+  const result=await Promise.all([ctrl.checkCode(snapshot(),'abcde-12345'),ctrl.checkCode(snapshot(),'abcde-12345')]);
+  assert.equal(result.filter(Boolean).length,1);
 });

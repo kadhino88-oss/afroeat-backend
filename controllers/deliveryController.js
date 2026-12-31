@@ -524,11 +524,10 @@ const updateMyAvailability = async (req, res) => {
     }
 
     const rawValue = req.body?.available;
-    const available =
-      rawValue === true ||
-      rawValue === 'true' ||
-      rawValue === 1 ||
-      rawValue === '1';
+    if (![true,false,'true','false',1,0,'1','0'].includes(rawValue)) {
+      return res.status(400).json({success:false,message:'Disponibilité invalide.'});
+    }
+    const available = [true,'true',1,'1'].includes(rawValue);
 
     const availabilityDecision = evaluateCourierAvailabilityChange(driver, available);
     if (!availabilityDecision.ok) {
@@ -539,8 +538,13 @@ const updateMyAvailability = async (req, res) => {
       });
     }
 
+    driver.$where={role:'livreur',accountStatus:'active'};
+    if (available) Object.assign(driver.$where,{isIdentityVerified:true,isWorkAuthorized:true});
     driver.isAvailable = available;
-    await driver.save();
+    try { await driver.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'Le compte livreur a changé.'});
+      throw error;
+    }
 
     return res.status(200).json({
       success: true,
@@ -574,62 +578,46 @@ const updateMyLocation = async (req, res) => {
     }
 
     const { orderId, lat, lng, latitude, longitude } = req.body || {};
-
-    const finalLat = normalizeNumber(lat ?? latitude, NaN);
-    const finalLng = normalizeNumber(lng ?? longitude, NaN);
-
+    const coordinate = value => typeof value === 'number' ? value :
+      typeof value === 'string' && /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value.trim()) ? Number(value) : NaN;
+    const finalLat = coordinate(lat ?? latitude);
+    const finalLng = coordinate(lng ?? longitude);
     const coordinateError = validateCoordinates(finalLat, finalLng);
-    if (coordinateError) {
-      return res.status(400).json({
-        success: false,
-        message: coordinateError,
-      });
+    if (coordinateError) return res.status(400).json({success:false,message:coordinateError});
+    const explicit = orderId !== undefined && orderId !== null;
+    const activeStatuses = { $in: DELIVERY_ACTIVE_STATUSES };
+    if (explicit && (typeof orderId !== 'string' || !isValidObjectId(orderId))) {
+      return res.status(400).json({success:false,message:'orderId invalide.'});
+    }
+    // Validate requested ownership BEFORE saving location; a foreign order is not a successful update.
+    let targetOrder = explicit
+      ? await Order.findOne({_id:orderId,deliveryPerson:driver._id,status:activeStatuses})
+      : await Order.findOne({deliveryPerson:driver._id,status:activeStatuses}).sort({updatedAt:-1,createdAt:-1});
+    if (explicit && !targetOrder) return res.status(404).json({success:false,message:'Commande introuvable.'});
+
+    if (!driver.deliveryProfile || typeof driver.deliveryProfile !== 'object') driver.deliveryProfile = {};
+    const updatedAt=new Date();
+    driver.deliveryProfile.currentLat=finalLat;
+    driver.deliveryProfile.currentLng=finalLng;
+    driver.deliveryProfile.lastLocationUpdateAt=updatedAt;
+    driver.$where={role:'livreur',accountStatus:'active'};
+    try { await driver.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'Le compte livreur a changé.'});
+      throw error;
     }
 
-    if (!driver.deliveryProfile || typeof driver.deliveryProfile !== 'object') {
-      driver.deliveryProfile = {};
-    }
-
-    driver.deliveryProfile.currentLat = finalLat;
-    driver.deliveryProfile.currentLng = finalLng;
-    driver.deliveryProfile.lastLocationUpdateAt = new Date();
-
-    await driver.save();
-
-    let targetOrder = null;
-
-    if (orderId) {
-      if (!isValidObjectId(orderId)) {
-        return res.status(400).json({
-          success: false,
-          message: 'orderId invalide.',
-        });
+    let populatedOrder=null;
+    if(targetOrder){
+      // Mongoose save predicate protects against concurrent reassignment or terminal status.
+      targetOrder.$where={deliveryPerson:driver._id,status:activeStatuses};
+      targetOrder.deliveryLocation={latitude:finalLat,longitude:finalLng,updatedAt};
+      try { await targetOrder.save(); } catch(error) {
+        if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'La mission a changé.'});
+        throw error;
       }
-
-      targetOrder = await Order.findOne({
-        _id: orderId,
-        deliveryPerson: driver._id,
-      });
-    } else {
-      targetOrder = await Order.findOne({
-        deliveryPerson: driver._id,
-        status: { $in: DELIVERY_ACTIVE_STATUSES },
-      }).sort({ updatedAt: -1, createdAt: -1 });
+      populatedOrder=await populateOrder(Order.findOne({_id:targetOrder._id,deliveryPerson:driver._id,status:activeStatuses}));
+      if(explicit&&!populatedOrder)return res.status(409).json({success:false,message:'La mission a changé.'});
     }
-
-    if (targetOrder) {
-      targetOrder.deliveryLocation = {
-        latitude: finalLat,
-        longitude: finalLng,
-        updatedAt: new Date(),
-      };
-
-      await targetOrder.save();
-    }
-
-    const populatedOrder = targetOrder
-      ? await populateOrder(Order.findById(targetOrder._id))
-      : null;
 
     return res.status(200).json({
       success: true,
@@ -709,6 +697,7 @@ const updateDeliveryMissionStatus = async (req, res) => {
       });
     }
 
+    order.$where={deliveryPerson:driver._id,status:order.status,paymentStatus:order.paymentStatus,paymentMethod:order.paymentMethod};
     order.status = nextStatus;
 
     if (deliveryPayment.cashPaymentCollected) {
@@ -734,7 +723,10 @@ const updateDeliveryMissionStatus = async (req, res) => {
         : normalizeString(req.body?.note),
     });
 
-    await order.save();
+    try { await order.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'La mission a changé.'});
+      throw error;
+    }
 
     if (nextStatus === 'Livrée') {
       try {
@@ -759,12 +751,12 @@ const updateDeliveryMissionStatus = async (req, res) => {
       },
     }).catch(() => {});
 
-    const populatedOrder = await populateOrder(Order.findById(order._id));
+    const populatedOrder = await populateOrder(Order.findOne({_id:order._id,deliveryPerson:driver._id}));
 
     return res.status(200).json({
       success: true,
       message: `Mission mise à jour : ${nextStatus}.`,
-      order: buildOrderLiveMeta(populatedOrder),
+      order: populatedOrder ? buildOrderLiveMeta(populatedOrder) : null,
     });
   } catch (error) {
     return respondWithInternalError(req, res, { scope: 'DELIVERY STATUS UPDATE ERROR =>', error });

@@ -4,6 +4,8 @@ const stripe = process.env.STRIPE_SECRET_KEY
 const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const User = require('../models/User');
+const Restaurant = require('../models/Restaurant');
+const { validateLiveMerchantSettlement } = require('../utils/liveMerchantSettlement');
 const {
   isMatchingPaymentIntent,
   isMatchingCheckoutSession,
@@ -30,8 +32,10 @@ const {
   isProductionLocked,
   isRealProduction,
   isLiveCommerceOpen,
+  isLiveRestaurantListed,
 } = require('../utils/runtimeEnvironment');
 const { resolveReturnBase } = require('./savedCardController');
+const { createCustomerBinding, stripeKeyMode, CustomerBindingError, verifyCheckoutSessionBinding } = require('../utils/stripeCustomerBinding');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -231,6 +235,12 @@ const getAuthorizedOrder = async (orderId, req) => {
     return { errorStatus: 403, errorMessage: 'Accès non autorisé à cette commande.' };
   }
 
+  // Only new payment creation/selection is restricted. Webhook processing and
+  // refunds remain available for orders already paid or for a merchant later closed.
+  if (isRealProduction() && !isLiveRestaurantListed(order.restaurant?._id ?? order.restaurant)) {
+    return { errorStatus: 409, errorMessage: 'Ce restaurant ne prend pas encore de paiements en ligne.' };
+  }
+
   const paymentBlock = getOrderPaymentCreationBlock(order);
   if (paymentBlock) return paymentBlock;
 
@@ -238,24 +248,21 @@ const getAuthorizedOrder = async (orderId, req) => {
 };
 
 const ensureStripeCustomer = async (order) => {
-  let stripeCustomerId = order.user?.stripeCustomerId;
-
-  if (!stripeCustomerId) {
-    const customer = await stripe.customers.create({
-      email: order.user?.email || undefined,
-      name: order.user?.name || undefined,
-      metadata: {
-        userId: order.user?._id?.toString() || '',
-        platform: 'afroeat',
-      },
-    });
-
-    stripeCustomerId = customer.id;
-    await User.findByIdAndUpdate(order.user._id, { stripeCustomerId });
-  }
-
-  return stripeCustomerId;
+  const userId = order.user?._id;
+  if (!userId) throw new CustomerBindingError();
+  const binding = createCustomerBinding({ stripe, User, expectedLivemode: stripeKeyMode(process.env.STRIPE_SECRET_KEY) });
+  // Commerce checkout is separately gated. A missing legacy reference must be
+  // repaired in the card setup route, with explicit card-registration consent.
+  const customerId = await binding.ensure(userId, { allowCreate: true, allowRepair: false });
+  if (!customerId) throw new CustomerBindingError();
+  return customerId;
 };
+const bindingFailure = (res, error) => res.status(error.code === 'CARD_SETUP_UNAVAILABLE' ? 503 : 409).json({
+  success: false, code: error.code,
+  message: error.code === 'CARD_CUSTOMER_RELINK_REQUIRED'
+    ? 'Enregistre à nouveau un moyen de paiement depuis ton profil.'
+    : 'Le moyen de paiement doit être vérifié. Contacte le support AfroEat.',
+});
 
 const createPaymentIntent = async (req, res) => {
   try {
@@ -324,6 +331,11 @@ const createPaymentIntent = async (req, res) => {
       });
     }
 
+    if (!(await validateLiveMerchantSettlement({restaurantId:order.restaurant?._id ?? order.restaurant, Restaurant, User, stripe}))) {
+      return res.status(409).json({success:false,code:'RESTAURANT_SETTLEMENT_NOT_READY',
+        message:'Les versements de ce restaurant ne sont pas encore prêts.'});
+    }
+
     const stripeCustomerId = await ensureStripeCustomer(order);
 
     const paymentIntent = await stripe.paymentIntents.create(
@@ -360,11 +372,8 @@ const createPaymentIntent = async (req, res) => {
       currency: currency.toLowerCase(),
     });
   } catch (error) {
-    console.error('CREATE PAYMENT INTENT ERROR =>', {
-      type: error?.type,
-      code: error?.code,
-      message: error?.message,
-    });
+    if (error instanceof CustomerBindingError) return bindingFailure(res, error);
+    console.error('CREATE PAYMENT INTENT ERROR => incident Stripe');
 
     return res.status(500).json({
       success: false,
@@ -435,6 +444,11 @@ const createCheckoutSession = async (req, res) => {
       });
     }
 
+    if (!(await validateLiveMerchantSettlement({restaurantId:order.restaurant?._id ?? order.restaurant, Restaurant, User, stripe}))) {
+      return res.status(409).json({success:false,code:'RESTAURANT_SETTLEMENT_NOT_READY',
+        message:'Les versements de ce restaurant ne sont pas encore prêts.'});
+    }
+
     const stripeCustomerId = await ensureStripeCustomer(order);
 
     // Web : retour https vers une origine déjà autorisée (anti open-redirect).
@@ -450,6 +464,8 @@ const createCheckoutSession = async (req, res) => {
     if (order.stripeCheckoutSessionId) {
       try {
         const existing = await stripe.checkout.sessions.retrieve(order.stripeCheckoutSessionId);
+        verifyCheckoutSessionBinding(existing, { sessionId: order.stripeCheckoutSessionId, customerId: stripeCustomerId,
+          orderId: order._id, userId: order.user?._id, expectedLivemode: stripeKeyMode(process.env.STRIPE_SECRET_KEY) });
         if (existing?.status === 'complete' && existing?.payment_status === 'paid') {
           return res.status(409).json({
             success: false,
@@ -468,7 +484,9 @@ const createCheckoutSession = async (req, res) => {
           });
         }
       } catch (lookupError) {
-        console.error('CHECKOUT SESSION LOOKUP ERROR =>', lookupError?.message);
+        if (lookupError instanceof CustomerBindingError) throw lookupError;
+        console.error('CHECKOUT SESSION LOOKUP ERROR => incident Stripe');
+        throw lookupError;
       }
     }
 
@@ -539,11 +557,8 @@ const createCheckoutSession = async (req, res) => {
       fallbackSuccessUrl: `${publicWebUrl}/payment/success?orderId=${order._id}`,
     });
   } catch (error) {
-    console.error('CREATE CHECKOUT SESSION ERROR =>', {
-      type: error?.type,
-      code: error?.code,
-      message: error?.message,
-    });
+    if (error instanceof CustomerBindingError) return bindingFailure(res, error);
+    console.error('CREATE CHECKOUT SESSION ERROR => incident Stripe');
 
     return res.status(500).json({
       success: false,

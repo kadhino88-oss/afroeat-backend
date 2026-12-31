@@ -4,6 +4,7 @@ const cors = require('cors');
 const dotenv = require('dotenv');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { createAuthLimiter } = require('./middleware/sharedAuthRateLimit');
 const mongoSanitize = require('express-mongo-sanitize');
 const hpp = require('hpp');
 
@@ -188,7 +189,7 @@ const globalLimiter = rateLimit({
   },
 });
 
-const authLimiter = rateLimit({
+const authLimiter = createAuthLimiter('auth-ip', {
   windowMs: 15 * 60 * 1000,
   max: isProduction ? 10 : 100,
   standardHeaders: true,
@@ -198,7 +199,7 @@ const authLimiter = rateLimit({
     success: false,
     message: 'Trop de tentatives. Réessaie dans 15 minutes.',
   },
-});
+}, { isProduction });
 
 const orderLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -304,12 +305,12 @@ const hasHealthDetailsAccess = (req) => {
   return require('node:crypto').timingSafeEqual(Buffer.from(provided), Buffer.from(expected));
 };
 
-app.get('/health', (req, res) => {
+app.get('/health', async (req, res) => {
   const readyState = mongoose.connection.readyState;
   const connected = readyState === 1;
   const mongoState = getMongoStateLabel(readyState);
   const databaseDetails = hasHealthDetailsAccess(req)
-    ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null, testSandbox: isStagingSandbox() }
+    ? { name: mongoose.connection?.name || null, host: mongoose.connection?.host || null, testSandbox: isStagingSandbox(), orderIdempotencyReady: connected && await require('./utils/orderIndexReadiness').isOrderIdempotencyReady({ fresh: true }) }
     : {};
 
   return res.status(connected ? 200 : 503).json({

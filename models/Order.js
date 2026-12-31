@@ -421,6 +421,11 @@ const orderSchema = new mongoose.Schema(
     payoutResolvedAt: { type: Date, default: null },
     payoutResolvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     payoutResolutionNote: { type: String, default: '', trim: true, maxlength: 500 },
+    // LIVE-only immutable payout-plan hash and durable attempt fence. Missing
+    // fields on legacy orders are handled conservatively, never replayed blindly.
+    livePayoutPlanHash: { type: String, default: null, select: false, match: /^[a-f0-9]{64}$/ },
+    liveRestaurantTransferAttemptAt: { type: Date, default: null, select: false },
+    liveCourierTransferAttemptAt: { type: Date, default: null, select: false },
     stripeRestaurantTransferId: { type: String, default: null, trim: true },
     stripeCourierTransferId: { type: String, default: null, trim: true },
     stripeRestaurantReversalId: { type: String, default: null, trim: true },

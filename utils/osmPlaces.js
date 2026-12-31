@@ -6,7 +6,7 @@ const COUNTRY_SIGNALS = [
   // North (including the Sahrawi cultural area).
   'maroc|morocc|alg[eé]r|tunis|[eé]gypt|liby|sudan|soudan|sahraw|sahraou|sahara[ _-]+occidental|western[ _-]+sahara',
   // West.
-  'b[eé]nin|burkin|cap[ _-]*vert|cap[ _-]*verd|cape[ _-]+verd|cabo[ _-]+verd|ivoir|c[oô]te[ _-]+d[’\x27 _-]*ivoire|gambie|gambia|ghan|guin[eé]|guinea|lib[eé]ri|mali|mauritan|niger|nig[eé]ri|s[eé]n[eé]gal|sierra[ _-]+leon|togo|togolais',
+  'b[eé]nin|burkin|cap[ _-]*vert|cap[ _-]*verd|cape[ _-]+verd|cabo[ _-]+verd|ivoir|c[oô]te[ _-]+d[’\x27 _-]*ivoire|gambie|gambia|ghan|guin[eé]|guinea|lib[eé]ri|mali(?:en(?:ne)?s?|ans?)?(?![\\p{L}])|mauritan|niger|nig[eé]ri|s[eé]n[eé]gal|sierra[ _-]+leon|togo|togolais',
   // Central.
   'angola|camerou|cameroon|centrafric|central[ _-]+afric|tchad|chad[ie]|chad|congo|gabon|[eé]quatoguine|s[aã]o[ _-]+tom|saotome',
   // East and the Indian Ocean.
@@ -45,6 +45,7 @@ const isAfricanPlace = (tags) => {
 // Requalify legacy records from their evidence: the old boolean admitted halal fast food
 // and generic exotic shops, so it is deliberately not an admission criterion.
 const strictAfricanQuery = () => ({
+  osmKey: { $ne: "curated/yamba-geneve" },
   $or: PLACE_EVIDENCE_FIELDS.map((field) => ({ [field]: { $regex: AFRICAN_RE.source, $options: 'i' } })),
   $and: [
     { $or: [
@@ -58,6 +59,17 @@ const strictAfricanQuery = () => ({
     ] },
   ],
 });
+
+// Registered restaurants use their own explicit catalogue evidence, not OSM keys.
+const strictAfricanRestaurantQuery = () => {
+  const { osmKey, ...query } = strictAfricanQuery();
+  return {
+    ...query,
+    $or: ['name', 'cuisine', 'description'].map(field => ({
+      [field]: { $regex: AFRICAN_RE.source, $options: 'i' },
+    })),
+  };
+};
 
 const GROCERY_SHOPS = new Set(['supermarket', 'convenience', 'greengrocer', 'general', 'grocery', 'deli']);
 // Autres commerces africains, quelle que soit leur taille : mode, beauté, coiffure, boucherie, boulangerie...
@@ -122,4 +134,4 @@ const featureToPlace = (feature, region = '') => {
   };
 };
 
-module.exports = { strictAfricanQuery, hasStaleCuisineLabel, isAfricanPlace, featureToPlace, centroid, AFRICAN_RE, OTHER_SHOPS, GROCERY_SHOPS, SALON_SHOPS };
+module.exports = { strictAfricanQuery, strictAfricanRestaurantQuery, hasStaleCuisineLabel, isAfricanPlace, featureToPlace, centroid, AFRICAN_RE, OTHER_SHOPS, GROCERY_SHOPS, SALON_SHOPS };

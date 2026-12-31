@@ -2,6 +2,8 @@
 
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { isAccountAllowedToAccessProtectedRoutes } = require('../middleware/authMiddleware');
+const { isAdminOriginAllowed } = require('../utils/adminOrigin');
 const { encryptDocument, decryptDocument, isDocumentEncryptionConfigured } = require('../utils/documentCrypto');
 const { generateSecret, verifyTotp, currentStep, otpauthUrl, generateBackupCodes, hashBackupCode } = require('../utils/totp');
 
@@ -9,7 +11,8 @@ const CHALLENGE_TTL = '5m';
 
 const getSecret = () => process.env.JWT_SECRET;
 
-const signChallenge = (user) => jwt.sign({ id: String(user._id), purpose: '2fa' }, getSecret(), { expiresIn: CHALLENGE_TTL });
+const passwordRevision = user => user?.passwordChangedAt instanceof Date ? user.passwordChangedAt.getTime() : 0;
+const signChallenge = (user) => jwt.sign({ id: String(user._id), purpose: '2fa', pwdv: passwordRevision(user) }, getSecret(), { expiresIn: CHALLENGE_TTL });
 
 const readSecret = (blob) => decryptDocument(blob).toString('utf8');
 const storeSecret = (secret) => encryptDocument(Buffer.from(secret, 'utf8'));
@@ -18,17 +21,28 @@ const storeSecret = (secret) => encryptDocument(Buffer.from(secret, 'utf8'));
 const checkCode = async (user, code) => {
   const tf = user.twoFactor || {};
   if (!tf.enabled || !tf.secret) return false;
+  if (user.role !== 'admin' || !isAccountAllowedToAccessProtectedRoutes(user)) return false;
+  const revision = {
+    _id: user._id, role: 'admin', accountStatus: user.accountStatus ?? null,
+    passwordChangedAt: user.passwordChangedAt ?? null,
+    'twoFactor.enabled': true, 'twoFactor.enabledAt': tf.enabledAt ?? null,
+  };
   const step = verifyTotp(readSecret(tf.secret), code, { minStep: tf.lastStep || 0 });
   if (step) {
-    user.twoFactor.lastStep = step;
-    await user.save({ validateBeforeSave: false });
-    return true;
+    const result = await User.updateOne({
+      ...revision, $or: [
+        { 'twoFactor.lastStep': { $lt: step } },
+        { 'twoFactor.lastStep': null },
+      ],
+    }, { $set: { 'twoFactor.lastStep': step } });
+    return result.modifiedCount === 1;
   }
   const hash = hashBackupCode(code);
   if ((tf.backupCodeHashes || []).includes(hash)) {
-    user.twoFactor.backupCodeHashes = tf.backupCodeHashes.filter((h) => h !== hash);
-    await user.save({ validateBeforeSave: false });
-    return true;
+    const result = await User.updateOne({
+      ...revision, 'twoFactor.backupCodeHashes': hash,
+    }, { $pull: { 'twoFactor.backupCodeHashes': hash } });
+    return result.modifiedCount === 1;
   }
   return false;
 };
@@ -42,10 +56,10 @@ const completeLogin = (generateToken, formatUser) => async (req, res) => {
     } catch {
       return res.status(401).json({ success: false, code: 'CHALLENGE_EXPIRED', message: 'Connexion expirée, recommence.' });
     }
-    if (decoded?.purpose !== '2fa') return res.status(401).json({ success: false, message: 'Jeton invalide.' });
+    if (decoded?.purpose !== '2fa' || !isAdminOriginAllowed(req.headers?.origin)) return res.status(401).json({ success: false, message: 'Jeton invalide.' });
 
     const user = await User.findById(decoded.id).select('+twoFactor.secret +twoFactor.backupCodeHashes +twoFactor.lastStep');
-    if (!user || user.role !== 'admin' || !(await checkCode(user, req.body?.code))) {
+    if (!user || user.role !== 'admin' || !isAccountAllowedToAccessProtectedRoutes(user) || decoded.pwdv !== passwordRevision(user) || !(await checkCode(user, req.body?.code))) {
       return res.status(401).json({ success: false, code: 'CODE_INVALID', message: 'Code incorrect.' });
     }
     return res.json({ success: true, message: 'Connexion réussie', token: generateToken(user), user: formatUser(user) });
@@ -66,9 +80,10 @@ const setup = async (req, res) => {
     return res.status(503).json({ success: false, message: 'Chiffrement non configuré (DOCUMENT_ENCRYPTION_KEY).' });
   }
   const user = await User.findById(req.user.id).select('email twoFactor.enabled');
-  if (user.twoFactor?.enabled) return res.status(409).json({ success: false, message: 'La double authentification est déjà active.' });
+  if (!user || user.twoFactor?.enabled) return res.status(409).json({ success: false, message: 'La double authentification est déjà active.' });
   const secret = generateSecret();
-  await User.updateOne({ _id: user._id }, { $set: { 'twoFactor.pendingSecret': storeSecret(secret) } });
+  const changed = await User.updateOne({ _id: user._id, role: 'admin', 'twoFactor.enabled': { $ne: true } }, { $set: { 'twoFactor.pendingSecret': storeSecret(secret) } });
+  if (changed.modifiedCount !== 1) return res.status(409).json({ success: false, message: 'Configuration modifiée, recommence.' });
   res.set('Cache-Control', 'no-store');
   return res.json({ success: true, secret, otpauthUrl: otpauthUrl(user.email, secret) });
 };
@@ -76,13 +91,17 @@ const setup = async (req, res) => {
 // POST /api/admin/2fa/enable — { code } : confirme le secret et renvoie les codes de secours (une seule fois)
 const enable = async (req, res) => {
   const user = await User.findById(req.user.id).select('+twoFactor.pendingSecret twoFactor.enabled');
-  if (!user?.twoFactor?.pendingSecret) return res.status(400).json({ success: false, message: 'Lance d’abord la configuration.' });
+  if (user?.twoFactor?.enabled || !user?.twoFactor?.pendingSecret) return res.status(400).json({ success: false, message: 'Lance d’abord la configuration.' });
   const secret = readSecret(user.twoFactor.pendingSecret);
   const step = verifyTotp(secret, req.body?.code);
   if (!step) return res.status(401).json({ success: false, code: 'CODE_INVALID', message: 'Code incorrect.' });
   const backupCodes = generateBackupCodes();
-  await User.updateOne(
-    { _id: user._id },
+  const pending = user.twoFactor.pendingSecret;
+  const changed = await User.updateOne(
+    { _id: user._id, role: 'admin', 'twoFactor.enabled': { $ne: true },
+      'twoFactor.pendingSecret.iv': pending.iv,
+      'twoFactor.pendingSecret.tag': pending.tag,
+      'twoFactor.pendingSecret.data': pending.data },
     {
       $set: {
         'twoFactor.enabled': true,
@@ -94,6 +113,7 @@ const enable = async (req, res) => {
       },
     }
   );
+  if (changed.modifiedCount !== 1) return res.status(409).json({ success: false, message: 'Configuration modifiée, recommence.' });
   res.set('Cache-Control', 'no-store');
   return res.json({ success: true, backupCodes });
 };
@@ -105,7 +125,12 @@ const disable = async (req, res) => {
   if (!(await user.matchPassword(String(req.body?.password || ''))) || !(await checkCode(user, req.body?.code))) {
     return res.status(401).json({ success: false, code: 'CODE_INVALID', message: 'Mot de passe ou code incorrect.' });
   }
-  await User.updateOne({ _id: user._id }, { $set: { twoFactor: { enabled: false } } });
+  const changed = await User.updateOne({
+    _id: user._id, role: 'admin', 'twoFactor.enabled': true,
+    'twoFactor.enabledAt': user.twoFactor.enabledAt ?? null,
+    passwordChangedAt: user.passwordChangedAt ?? null,
+  }, { $set: { twoFactor: { enabled: false } } });
+  if (changed.modifiedCount !== 1) return res.status(409).json({ success: false, message: 'Configuration modifiée, recommence.' });
   return res.json({ success: true });
 };
 

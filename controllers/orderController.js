@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const {readCurrentOrder,stillOwnsOrder,orderActorFilter}=require('../utils/currentOrderAccess');
 const { isRestaurantOpenNow } = require('../utils/openingHours');
 const {
   normalizeIdempotencyKey,
@@ -17,7 +18,7 @@ const {
 
 const { sendPushToUser } = require('../utils/pushNotifications');
 const { parseTip, applyTipToSplit } = require('../utils/tips');
-const { ratesForRestaurant, courierMinimumFor } = require('../utils/partnerOffer');
+const { readPartnerOfferClock, ratesForOfferClock, isCommercialActivated, courierMinimumFor } = require('../utils/partnerOffer');
 const { parseScheduledFor } = require('../utils/scheduling');
 const { refundCancelledOrder } = require('../utils/orderRefund');
 const PromoCode = require('../models/PromoCode');
@@ -26,13 +27,15 @@ const { releasePromoForOrder } = require('../utils/promoCodes');
 const { maybeExpireStaleOrders } = require('../utils/staleOrders');
 const { orderContainsAlcohol, isAgeConfirmed, ageCheckError } = require('../utils/alcohol');
 
+const { validateLiveMerchantSettlement } = require('../utils/liveMerchantSettlement');
 const stripeClient = process.env.STRIPE_SECRET_KEY ? require('stripe')(process.env.STRIPE_SECRET_KEY) : null;
 
 // Le propriétaire de la fiche doit avoir un compte actif (suspension, suppression de compte).
 const isRestaurantOwnerActive = async (restaurant) => {
-  if (!restaurant?.owner) return true; // fiche sans propriétaire (annuaire / admin) : pas de contrôle
-  const owner = await User.findById(restaurant.owner).select('accountStatus').lean();
+  if (!restaurant?.owner) return !isRealProduction(); // an ownerless public listing may never accept a live order
+  const owner = await User.findById(restaurant.owner).select('accountStatus role isIdentityVerified isWorkAuthorized').lean();
   if (!owner) return false;
+  if (isRealProduction()) return isVerifiedRestaurantOwner(owner);
   return !['suspended', 'deleted', 'rejected'].includes(String(owner.accountStatus || ''));
 };
 
@@ -57,8 +60,9 @@ const { sanitizeOrderForViewer } = require('../utils/orderResponseSanitizer');
 const { evaluateCourierAssignmentEligibility } = require('../utils/courierAssignmentEligibility');
 const { isConnectPayoutsEnabled } = require('../utils/marketplacePayouts');
 const { createDeliveredOrderTransfers } = require('../utils/marketplacePayouts');
-const { isProductionLocked } = require('../utils/runtimeEnvironment');
+const { isProductionLocked, isRealProduction, isLiveCommerceOpen, isLiveRestaurantListed, isVerifiedRestaurantOwner } = require('../utils/runtimeEnvironment');
 const { buildManualDeliveryAssignmentFilter } = require('../utils/manualDeliveryAssignment');
+const { isOrderIdempotencyReady } = require('../utils/orderIndexReadiness');
 
 const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(id);
 
@@ -460,6 +464,10 @@ const canTransitionStatus = (currentStatus, nextStatus, role, { selfDelivery = f
 
 const canAccessOrder = async (req, res, next) => {
   try {
+    if (!req.user?._id || !['admin', 'client', 'livreur', 'restaurant'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
+
     const { id } = req.params;
 
     if (!isValidObjectId(id)) {
@@ -480,8 +488,10 @@ const canAccessOrder = async (req, res, next) => {
 
     const isAdmin = req.user.role === 'admin';
     const isClientOwner =
+      req.user.role === 'client' &&
       order.user && order.user.toString() === req.user._id.toString();
     const isDeliveryPerson =
+      req.user.role === 'livreur' &&
       order.deliveryPerson &&
       order.deliveryPerson.toString() === req.user._id.toString();
     const isRestaurantOwner =
@@ -511,6 +521,10 @@ const canAccessOrder = async (req, res, next) => {
 
 const getOrders = async (req, res) => {
   try {
+    if (!req.user?._id || !['admin', 'client', 'livreur', 'restaurant'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
+
     const filter = {};
     const requestedStatus = normalizeString(req.query?.status);
     const requestedPaymentStatus = normalizeString(req.query?.paymentStatus);
@@ -556,7 +570,9 @@ const getOrders = async (req, res) => {
 
 const getOrdersByUser = async (req, res) => {
   try {
-    await expireStaleOrdersOpportunistically();
+    if (!req.user?._id || req.user.role !== 'admin') {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
     const { userId } = req.params;
 
     if (!isValidObjectId(userId)) {
@@ -566,6 +582,7 @@ const getOrdersByUser = async (req, res) => {
       });
     }
 
+    await expireStaleOrdersOpportunistically();
     const orders = await populateOrder(
       Order.find({ user: userId }).sort({ createdAt: -1 })
     );
@@ -589,7 +606,9 @@ const getOrdersByUser = async (req, res) => {
 
 const getOrdersByRestaurant = async (req, res) => {
   try {
-    await expireStaleOrdersOpportunistically();
+    if (!req.user?._id || !['admin', 'restaurant'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Accès refusé.' });
+    }
     const { restaurantId } = req.params;
 
     if (!isValidObjectId(restaurantId)) {
@@ -612,8 +631,7 @@ const getOrdersByRestaurant = async (req, res) => {
 
     if (
       req.user.role === 'restaurant' &&
-      restaurant.owner &&
-      restaurant.owner.toString() !== req.user._id.toString()
+      (!restaurant.owner || restaurant.owner.toString() !== req.user._id.toString())
     ) {
       return res.status(403).json({
         success: false,
@@ -621,6 +639,8 @@ const getOrdersByRestaurant = async (req, res) => {
       });
     }
 
+    // Background maintenance must never be triggered by an unauthorized request.
+    await expireStaleOrdersOpportunistically();
     const orders = await populateOrder(
       Order.find({ restaurant: restaurantId }).sort({ createdAt: -1 })
     );
@@ -644,7 +664,8 @@ const getOrdersByRestaurant = async (req, res) => {
 
 const getOrderById = async (req, res) => {
   try {
-    const order = await populateOrder(Order.findById(req.order._id));
+    const order = await readCurrentOrder(req,populateOrder);
+    if(!order)return res.status(403).json({success:false,message:'Accès refusé.'});
     const safeOrder = sanitizeOrderForResponse(order, req.user?.role);
 
     return res.status(200).json({
@@ -669,11 +690,13 @@ const createOrder = async (req, res) => {
   const respondWithExistingOrder = async (existingOrder) => {
     if (!existingOrder) return false;
 
-    if (!requestFingerprint || existingOrder.requestFingerprint !== requestFingerprint) {
+    if (existingOrder.status === 'Annulée' || !requestFingerprint || existingOrder.requestFingerprint !== requestFingerprint) {
       res.status(409).json({
         success: false,
         code: 'IDEMPOTENCY_KEY_REUSED',
-        message: 'Cette clé a déjà été utilisée pour une autre commande. Relance avec une nouvelle clé.',
+        // The lookup is scoped to user + idempotency key. No payment fields are disclosed.
+        existingOrderId: String(existingOrder._id),
+        message: 'Une commande peut déjà exister pour cette demande. Consulte tes commandes avant de réessayer.',
       });
       return true;
     }
@@ -747,6 +770,13 @@ const createOrder = async (req, res) => {
     }
     idempotencyKey = keyResult.key;
 
+    if (isRealProduction() && !isProductionLocked() && !idempotencyKey) {
+      return res.status(400).json({ success: false, code: 'IDEMPOTENCY_KEY_REQUIRED', message: 'La clé de commande est obligatoire.' });
+    }
+    if (isRealProduction() && idempotencyKey && !(await isOrderIdempotencyReady({ fresh: true }))) {
+      return res.status(503).json({ success: false, code: 'ORDER_IDEMPOTENCY_NOT_READY', message: 'La prise de commande est temporairement indisponible.' });
+    }
+
     const requestedResult = normalizeRequestedOrderItems(items, isValidObjectId);
     if (!requestedResult.ok) {
       return res.status(400).json({
@@ -763,6 +793,15 @@ const createOrder = async (req, res) => {
         items: requestedResult.items,
         deliveryAddress: safeDeliveryAddress,
         notes: safeNotes,
+        fulfillment: pickup ? 'pickup' : 'delivery',
+        scheduledFor: req.body?.scheduledFor,
+        tipAmount: req.body?.tipAmount,
+        promoCode: req.body?.promoCode,
+        ageConfirmed: req.body?.ageConfirmed,
+        donationAmount,
+        quotedTotal: req.body?.quotedTotal,
+        quotedCurrency: req.body?.quotedCurrency,
+        customerLocation,
       });
 
       const previousOrder = await Order.findOne({ user: orderUser, idempotencyKey });
@@ -773,7 +812,7 @@ const createOrder = async (req, res) => {
     }
 
     const restaurantExists = await Restaurant.findById(restaurant).select(
-      '_id owner latitude longitude location address city country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled createdAt'
+      '_id owner latitude longitude location address city country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled commercialActivatedAt'
     );
 
     if (!restaurantExists) {
@@ -792,6 +831,16 @@ const createOrder = async (req, res) => {
       });
     }
 
+    if (isProductionLocked()) {
+      return res.status(503).json({ success: false, code: 'MARKETPLACE_COMMERCE_NOT_READY',
+        message: 'La prise de commandes sera activée après validation des paiements et des versements partenaires.' });
+    }
+    // En production, une liste explicite limite le pilote aux partenaires validés.
+    if (isRealProduction() && !isLiveRestaurantListed(restaurantExists._id)) {
+      return res.status(409).json({ success: false, code: 'RESTAURANT_ONLINE_ORDERS_NOT_READY',
+        message: 'Ce restaurant ne prend pas encore de commandes en ligne.' });
+    }
+
     // Un propriétaire suspendu ou supprimé ne reçoit plus de commandes, même si sa fiche est encore visible.
     if (!(await isRestaurantOwnerActive(restaurantExists))) {
       return res.status(409).json({
@@ -799,6 +848,16 @@ const createOrder = async (req, res) => {
         code: 'RESTAURANT_INACTIVE',
         message: 'Ce restaurant ne prend pas de commandes pour le moment.',
       });
+    }
+
+    const offerClock = await readPartnerOfferClock(Restaurant, restaurantExists._id);
+    if (isRealProduction() && !isCommercialActivated(offerClock, offerClock.now)) {
+      return res.status(409).json({success:false,code:'RESTAURANT_ONLINE_ORDERS_NOT_READY',message:'Ce restaurant ne prend pas encore de commandes en ligne.'});
+    }
+
+    if (!(await validateLiveMerchantSettlement({restaurantId:restaurantExists._id, Restaurant, User, stripe:stripeClient}))) {
+      return res.status(409).json({success:false,code:'RESTAURANT_SETTLEMENT_NOT_READY',
+        message:'Les versements de ce restaurant ne sont pas encore prêts.'});
     }
 
     if (!pickup) {
@@ -824,16 +883,6 @@ const createOrder = async (req, res) => {
         success: false,
         code: 'RESTAURANT_CLOSED',
         message: 'Ce restaurant est actuellement fermé.',
-      });
-    }
-
-    // This repository snapshot is not cleared for marketplace production:
-    // no verified payout corridor or cash-collection ledger is enabled.
-    if (isProductionLocked()) {
-      return res.status(503).json({
-        success: false,
-        code: 'MARKETPLACE_COMMERCE_NOT_READY',
-        message: 'La prise de commandes sera activée après validation des paiements marketplace et des versements partenaires.',
       });
     }
 
@@ -930,7 +979,7 @@ const createOrder = async (req, res) => {
       });
     }
 
-    if (isConnectPayoutsEnabled() && !marketplaceRates) {
+    if ((isRealProduction() || isConnectPayoutsEnabled()) && !marketplaceRates) {
       return res.status(503).json({
         success: false,
         code: 'MARKETPLACE_RATES_UNAVAILABLE',
@@ -947,7 +996,7 @@ const createOrder = async (req, res) => {
     const baseSplit = calculateMarketplaceSplit({
       itemsSubtotal: pricing.subtotal,
       deliveryFee: pricing.deliveryFee,
-      rates: ratesForRestaurant(marketplaceRates, { createdAt: restaurantExists.createdAt, selfDelivery }),
+      rates: ratesForOfferClock(marketplaceRates, offerClock, selfDelivery),
       selfDelivery,
       courierMinimum: courierMinimumFor(pricing.currency),
     });
@@ -1107,7 +1156,7 @@ const updateOrderStatus = async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.order._id);
+    const order = await readCurrentOrder(req);
 
     if (!order) {
       return res.status(404).json({
@@ -1116,6 +1165,8 @@ const updateOrderStatus = async (req, res) => {
       });
     }
 
+    if(!canTransitionStatus(order.status,nextStatus,req.user.role,{selfDelivery:order.selfDelivery===true,pickup:order.fulfillment==='pickup'}))
+      return res.status(409).json({success:false,message:'Le statut de la commande a changé.'});
     const deliveryPayment = evaluateDeliveryPayment({
       nextStatus,
       paymentStatus: order.paymentStatus,
@@ -1130,6 +1181,7 @@ const updateOrderStatus = async (req, res) => {
       });
     }
 
+    order.$where={...orderActorFilter(req),status:order.status,paymentStatus:order.paymentStatus,paymentMethod:order.paymentMethod,selfDelivery:order.selfDelivery,fulfillment:order.fulfillment};
     order.status = nextStatus;
 
     if (deliveryPayment.cashPaymentCollected) {
@@ -1164,7 +1216,12 @@ const updateOrderStatus = async (req, res) => {
         : note,
     });
 
-    await order.save();
+    if(!await stillOwnsOrder(req,order))return res.status(403).json({success:false,message:'Accès refusé.'});
+    try { await order.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'La commande a changé.'});
+      throw error;
+    }
+    delete order.$where;
 
     if (nextStatus === 'Livrée') {
       try {
@@ -1202,7 +1259,7 @@ const updateOrderStatus = async (req, res) => {
       },
     }).catch(() => {});
 
-    const updatedOrder = await populateOrder(Order.findById(order._id));
+    const updatedOrder = await readCurrentOrder(req,populateOrder);
     const safeOrder = sanitizeOrderForResponse(updatedOrder, req.user?.role);
 
     return res.status(200).json({
@@ -1222,6 +1279,9 @@ const updateOrderStatus = async (req, res) => {
 
 const assignDriverToOrder = async (req, res) => {
   try {
+    const current=await readCurrentOrder(req);
+    if(!current)return res.status(403).json({success:false,message:'Accès refusé.'});
+    req.order=current;
     const { deliveryPerson } = req.body;
 
     if (!deliveryPerson || !isValidObjectId(deliveryPerson)) {
@@ -1261,7 +1321,8 @@ const assignDriverToOrder = async (req, res) => {
 
     const previousCourierId = req.order.deliveryPerson || null;
     if (previousCourierId?.toString() === courier._id.toString()) {
-      const currentOrder = await populateOrder(Order.findById(req.order._id));
+      const currentOrder = await readCurrentOrder(req,populateOrder);
+      if(!currentOrder||String(currentOrder.deliveryPerson?._id||currentOrder.deliveryPerson)!==String(courier._id))return res.status(409).json({success:false,message:'La commande ou son livreur a changé.'});
       return res.status(200).json({
         success: true,
         duplicate: true,
@@ -1270,8 +1331,9 @@ const assignDriverToOrder = async (req, res) => {
       });
     }
 
+    if(!await stillOwnsOrder(req,req.order))return res.status(403).json({success:false,message:'Accès refusé.'});
     const order = await Order.findOneAndUpdate(
-      buildManualDeliveryAssignmentFilter(req.order._id, previousCourierId),
+      {...buildManualDeliveryAssignmentFilter(req.order._id, previousCourierId),...orderActorFilter(req)},
       {
         $set: { deliveryPerson: courier._id },
         $push: {
@@ -1288,8 +1350,7 @@ const assignDriverToOrder = async (req, res) => {
     );
 
     if (!order) {
-      const currentOrder = await Order.findById(req.order._id)
-        .select('deliveryPerson status selfDelivery');
+      const currentOrder = await readCurrentOrder(req);
 
       if (!currentOrder) {
         return res.status(404).json({
@@ -1303,7 +1364,8 @@ const assignDriverToOrder = async (req, res) => {
         !['Livrée', 'Annulée'].includes(currentOrder.status) &&
         currentOrder.selfDelivery !== true
       ) {
-        const populatedOrder = await populateOrder(Order.findById(req.order._id));
+        const populatedOrder = await readCurrentOrder(req,populateOrder);
+        if(!populatedOrder||String(populatedOrder.deliveryPerson?._id||populatedOrder.deliveryPerson)!==String(courier._id))return res.status(409).json({success:false,message:'La commande ou son livreur a changé.'});
         return res.status(200).json({
           success: true,
           duplicate: true,
@@ -1328,7 +1390,7 @@ const assignDriverToOrder = async (req, res) => {
       },
     }).catch(() => {});
 
-    const updatedOrder = await populateOrder(Order.findById(order._id));
+    const updatedOrder = await readCurrentOrder(req,populateOrder);
     const safeOrder = sanitizeOrderForResponse(updatedOrder, req.user?.role);
 
     return res.status(200).json({
@@ -1348,7 +1410,8 @@ const assignDriverToOrder = async (req, res) => {
 
 const getOrderTracking = async (req, res) => {
   try {
-    const order = await populateOrder(Order.findById(req.order._id));
+    const order = await readCurrentOrder(req,populateOrder);
+    if(!order)return res.status(403).json({success:false,message:'Accès refusé.'});
     const safeOrder = sanitizeOrderForResponse(order, req.user?.role);
 
     return res.status(200).json({
@@ -1396,7 +1459,9 @@ const updateDriverLocation = async (req, res) => {
     }
 
     const rawCoordinates = req.body?.driverLocation || req.body;
-    const safeDriverLocation = normalizeCoordinates(rawCoordinates);
+    const gpsNumber = x => typeof x==='number'||(typeof x==='string'&&/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(x.trim()));
+    const validTypes = gpsNumber(rawCoordinates?.lat??rawCoordinates?.latitude)&&gpsNumber(rawCoordinates?.lng??rawCoordinates?.longitude);
+    const safeDriverLocation = validTypes ? normalizeCoordinates(rawCoordinates) : null;
 
     if (!safeDriverLocation) {
       return res.status(400).json({
@@ -1405,7 +1470,7 @@ const updateDriverLocation = async (req, res) => {
       });
     }
 
-    const order = await Order.findById(req.order._id);
+    const order = await readCurrentOrder(req);
 
     if (!order) {
       return res.status(404).json({
@@ -1414,6 +1479,8 @@ const updateDriverLocation = async (req, res) => {
       });
     }
 
+    if(!DELIVERY_FLOW_STATUSES.includes(order.status))return res.status(409).json({success:false,message:'Le statut de la commande a changé.'});
+    order.$where={...orderActorFilter(req),status:order.status};
     syncTrackingLocations(order, safeDriverLocation);
     pushStatusHistoryEntry(order, {
       status: order.status,
@@ -1422,9 +1489,11 @@ const updateDriverLocation = async (req, res) => {
       note: 'Position GPS mise à jour',
     });
 
-    await order.save();
-
-    const updatedOrder = await populateOrder(Order.findById(order._id));
+    try { await order.save(); } catch(error) {
+      if(error?.name==='DocumentNotFoundError')return res.status(409).json({success:false,message:'La commande a changé.'});
+      throw error;
+    }
+    const updatedOrder = await readCurrentOrder(req,populateOrder);
     const safeOrder = sanitizeOrderForResponse(updatedOrder, req.user?.role);
 
     return res.status(200).json({
@@ -1504,7 +1573,7 @@ const getOrderQuote = async (req, res) => {
     }
 
     const restaurantDoc = await Restaurant.findById(restaurant).select(
-      '_id owner latitude longitude location country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled createdAt'
+      '_id owner latitude longitude location country currency deliveryFee deliveryRadiusKm minimumOrderAmount isActive isOpen openingHours selfDelivery pickupEnabled commercialActivatedAt'
     );
 
     if (!restaurantDoc) {
@@ -1523,12 +1592,23 @@ const getOrderQuote = async (req, res) => {
       });
     }
 
+    // Keep read-only quotes available while the global marketplace is closed.
+    // During a live pilot, only its explicitly listed merchants may quote delivery.
+    if (isRealProduction() && isLiveCommerceOpen() && !isLiveRestaurantListed(restaurantDoc._id)) {
+      return res.status(409).json({ success: false, code: 'RESTAURANT_ONLINE_ORDERS_NOT_READY',
+        message: 'Ce restaurant ne prend pas encore de commandes en ligne.' });
+    }
     if (!(await isRestaurantOwnerActive(restaurantDoc))) {
       return res.status(409).json({
         success: false,
         code: 'RESTAURANT_INACTIVE',
         message: 'Ce restaurant ne prend pas de commandes pour le moment.',
       });
+    }
+
+    const offerClock = await readPartnerOfferClock(Restaurant, restaurantDoc._id);
+    if (isRealProduction() && isLiveCommerceOpen() && !isCommercialActivated(offerClock, offerClock.now)) {
+      return res.status(409).json({success:false,code:'RESTAURANT_ONLINE_ORDERS_NOT_READY',message:'Ce restaurant ne prend pas encore de commandes en ligne.'});
     }
 
     if (req.body?.fulfillment !== 'pickup') {
@@ -1614,7 +1694,7 @@ const getOrderQuote = async (req, res) => {
       } catch {
         rates = null;
       }
-      const split = calculateMarketplaceSplit({ itemsSubtotal: pricing.subtotal, deliveryFee: pricing.deliveryFee, rates: ratesForRestaurant(rates, { createdAt: restaurantDoc.createdAt, selfDelivery: restaurantDoc.selfDelivery === true || quotePickup }), selfDelivery: restaurantDoc.selfDelivery === true || quotePickup, courierMinimum: courierMinimumFor(pricing.currency) });
+      const split = calculateMarketplaceSplit({ itemsSubtotal: pricing.subtotal, deliveryFee: pricing.deliveryFee, rates: ratesForOfferClock(rates, offerClock, restaurantDoc.selfDelivery === true || quotePickup), selfDelivery: restaurantDoc.selfDelivery === true || quotePickup, courierMinimum: courierMinimumFor(pricing.currency) });
       const resolved = await resolvePromo({
         rawCode: req.body.promoCode,
         userId: req.user?._id,

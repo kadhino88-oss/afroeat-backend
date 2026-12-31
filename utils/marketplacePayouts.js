@@ -5,6 +5,7 @@ const User = require('../models/User');
 const Restaurant = require('../models/Restaurant');
 const { isMatchingPaymentIntent } = require('./paymentValidation');
 const { isRealProduction } = require('./runtimeEnvironment');
+const {performLiveDeliveredPayouts}=require('./liveDeliveredPayouts');
 const { toMinorUnits } = require('./currency');
 const { recordTransfer, recordTransferReversal, unixToDate } = require('./ledger');
 
@@ -152,11 +153,29 @@ const TRANSFER_KINDS = [
 //   stable par transfert) si les versements Connect sont activés ;
 // - tout échec (solde insuffisant…) ne lève jamais : la commande passe en `reconciliation_required`
 //   avec le motif, pour traitement administrateur. Rejouable sans double réversion.
+// A durable attempt is not proof that Stripe did or did not create a transfer.
+// On refunds/disputes, do not announce full reversal while an unknown live
+// movement remains; known transfer references retain their existing reversal path.
+const hasUnknownLiveTransferAttempt = async (order) => {
+  if(!isRealProduction())return false;
+  try {
+    const fresh=await Order.findById(order._id).select('+liveRestaurantTransferAttemptAt +liveCourierTransferAttemptAt');
+    if(!fresh)return true;
+    return [['liveRestaurantTransferAttemptAt','stripeRestaurantTransferId'],['liveCourierTransferAttemptAt','stripeCourierTransferId']]
+      .some(([attempt,field])=>Boolean(fresh[attempt]&&!fresh[field])||String(fresh[field]||'')!==String(order[field]||''));
+  }catch{return true;}
+};
+const markUnknownMovement = async (order) => {
+  await markReconciliationRequired(order,'Tentative de transfert LIVE non attestée : contrôler Stripe avant de clore le rapprochement.');
+  return {success:false,reason:'transfer_attempt_unconfirmed'};
+};
+
 const handleLostDisputePayout = async (order) => {
   if (order.payoutStatus === 'manually_reconciled') {
     return { success: true, reason: 'manually_reconciled' };
   }
 
+  const unknownMovement=await hasUnknownLiveTransferAttempt(order);
   const transfers = TRANSFER_KINDS.filter(([, transferField]) => order[transferField]);
   const pending = transfers.filter(([, , reversalField]) => !order[reversalField]);
 
@@ -170,6 +189,7 @@ const handleLostDisputePayout = async (order) => {
   }
 
   if (!pending.length) {
+    if(unknownMovement)return markUnknownMovement(order);
     if (order.payoutStatus === 'reversed') return { success: true, reason: 'already_reversed' };
     order.payoutStatus = 'reversed';
     order.payoutError = transfers.length
@@ -207,6 +227,7 @@ const handleLostDisputePayout = async (order) => {
       order.payoutUpdatedAt = new Date();
       await order.save();
     }
+    if(unknownMovement||await hasUnknownLiveTransferAttempt(order))return markUnknownMovement(order);
     order.payoutStatus = 'reversed';
     order.payoutError = '';
     order.payoutUpdatedAt = new Date();
@@ -252,6 +273,7 @@ const createDeliveredOrderTransfers = async (orderId) => {
   if (order.payoutStatus === 'reversed') return { skipped: true, reason: 'already_reversed' };
 
   if (order.paymentStatus === 'Remboursé') {
+    if(await hasUnknownLiveTransferAttempt(order))return markUnknownMovement(order);
     if (order.stripeRestaurantTransferId || order.stripeCourierTransferId) {
       await markReconciliationRequired(order, 'Remboursement confirmé : les transferts doivent être réversés.');
       return { success: false, reason: 'refund_reversal_required' };
@@ -279,6 +301,8 @@ const createDeliveredOrderTransfers = async (orderId) => {
   }
 
   try {
+    if(isRealProduction())return await performLiveDeliveredPayouts({Order,Restaurant,User,stripe:getStripe(),orderId:order._id,
+      toStripeAmount,validatePayoutPaymentIntent,recordTransfer,unixToDate,env:process.env});
     const restaurantOwner = await getOrderRestaurantOwner(order);
     const courier = order.deliveryPerson
       ? await User.findById(order.deliveryPerson).select(
@@ -330,6 +354,12 @@ const createDeliveredOrderTransfers = async (orderId) => {
     await order.save();
     return { success: true, payoutStatus: order.payoutStatus };
   } catch (error) {
+    if(isRealProduction()){
+      const code=/^[A-Z][A-Z0-9_]{2,80}$/.test(String(error?.code||''))?error.code:'LIVE_TRANSFER_UNCONFIRMED';
+      await markReconciliationRequired(order,'Contrôle manuel du versement LIVE requis ('+code+').');
+      console.error('STRIPE_CONNECT_LIVE_TRANSFER_UNCONFIRMED', {code});
+      return {success:false,reason:'transfer_failed'};
+    }
     await markReconciliationRequired(order, error?.message);
     console.error('STRIPE CONNECT TRANSFER ERROR =>', {
       orderId: String(order._id), message: error?.message, code: error?.code,
@@ -350,7 +380,9 @@ const reverseOrderTransfers = async (order, charge) => {
     return { success: false, reason: 'partial_refund' };
   }
 
+  const unknownMovement=await hasUnknownLiveTransferAttempt(order);
   if (!order.stripeRestaurantTransferId && !order.stripeCourierTransferId) {
+    if(unknownMovement)return markUnknownMovement(order);
     order.payoutStatus = 'reversed';
     order.payoutError = '';
     order.payoutUpdatedAt = new Date();
@@ -377,6 +409,7 @@ const reverseOrderTransfers = async (order, charge) => {
       order.payoutUpdatedAt = new Date();
       await order.save();
     }
+    if(unknownMovement||await hasUnknownLiveTransferAttempt(order))return markUnknownMovement(order);
     order.payoutStatus = 'reversed';
     order.payoutError = '';
     order.payoutUpdatedAt = new Date();

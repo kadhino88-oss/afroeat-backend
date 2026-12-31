@@ -37,6 +37,7 @@ test('GET /health garde la readiness sans nom ni hôte de base', async () => {
     assert.equal('name' in body.database, false);
     assert.equal('host' in body.database, false);
     assert.equal('testSandbox' in body.database, false);
+    assert.equal('orderIdempotencyReady' in body.database, false);
   });
 });
 
@@ -83,6 +84,7 @@ test('GET /health expose le nom de base seulement avec le bon jeton dédié', as
       const good = await (await fetch(`${base}/health`, { headers: { 'x-health-token': 'health-token-0123456789' } })).json();
       assert.equal('name' in good.database, true);
       assert.equal(typeof good.database.testSandbox, 'boolean');
+      assert.equal(typeof good.database.orderIdempotencyReady, 'boolean');
     });
   } finally { delete process.env.HEALTH_DETAILS_TOKEN; }
 });
@@ -92,7 +94,7 @@ test('URL publique des images : uniquement une origine de confiance configurée 
   assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/' }), 'https://api.afroeat.example');
   assert.equal(publicBase(hosted), null);
   assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'http://api.afroeat.example' }), null);
-  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/api' }), null);
+  assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/api' }), 'https://api.afroeat.example');
   assert.equal(publicBase({ ...hosted, PUBLIC_API_URL: 'https://api.afroeat.example/?x=1' }), null);
   assert.equal(publicBase({ VERCEL: '1', VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'catalogue.vercel.app', VERCEL_URL: 'build.vercel.app' }), 'https://catalogue.vercel.app');
   assert.equal(publicBase({ VERCEL: '1', VERCEL_ENV: 'preview', VERCEL_PROJECT_PRODUCTION_URL: 'catalogue.vercel.app', VERCEL_URL: 'preview.vercel.app' }), 'https://preview.vercel.app');

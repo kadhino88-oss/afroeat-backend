@@ -16,6 +16,7 @@ const buildAnonymizedFields = (userId, randomPassword, now = new Date()) => ({
   address: '',
   savedAddresses: [],
   profileImage: '',
+  profileAvatarData: '',
   pushToken: '',
   password: randomPassword,
   accountStatus: 'deleted',

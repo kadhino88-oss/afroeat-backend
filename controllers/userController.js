@@ -4,6 +4,8 @@ const jwt = require('jsonwebtoken');
 const { sendMail } = require('../utils/mailer');
 const { generateResetToken, hashResetToken, isValidResetToken, resetLink, resetEmail } = require('../utils/passwordReset');
 const User = require('../models/User');
+const {buildProfileUpdates}=require('../utils/profileUpdates');
+const { consumeDummyPasswordCheck } = require('../utils/passwordComparison');
 const { respondWithInternalError } = require('../utils/internalErrorResponse');
 
 
@@ -109,6 +111,8 @@ const formatUser = (user) => ({
   email: user.email || '',
   role: user.role || 'client',
   phone: user.phone || '',
+  profileImage: user.profileAvatarData || user.profileImage || '',
+  createdAt: user.createdAt || null,
   address: user.address || '',
   country: user.country || '',
   nationality: user.nationality || '',
@@ -139,9 +143,10 @@ const generateToken = (user) => {
     {
       id: user._id,
       role: user.role,
+      pwdv: user.passwordChangedAt == null ? 0 : user.passwordChangedAt instanceof Date ? user.passwordChangedAt.getTime() : null,
     },
     getJwtSecret(),
-    { expiresIn: '7d' }
+    {expiresIn:'7d',jwtid:require('node:crypto').randomUUID()}
   );
 };
 
@@ -343,6 +348,10 @@ const registerUser = async (req, res) => {
 
 const { isAdminOriginAllowed } = require('../utils/adminOrigin');
 
+const invalidCredentials = res => res.status(401).json({
+  success: false, code: 'INVALID_CREDENTIALS', message: 'Adresse e-mail ou mot de passe incorrect.'
+});
+
 const loginUser = async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
@@ -368,21 +377,11 @@ const loginUser = async (req, res) => {
 
     const user = await User.findOne({ email }).select('+password');
 
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'Utilisateur introuvable',
-      });
-    }
+    const isMatch = user ? await user.matchPassword(password) : await consumeDummyPasswordCheck(password);
+    if (!user || !isMatch) return invalidCredentials(res);
 
-    const isMatch = await user.matchPassword(password);
-
-    if (!isMatch) {
-      return res.status(400).json({
-        success: false,
-        message: 'Mot de passe incorrect',
-      });
-    }
+    // Un admin hors origine autorisée reste indistinguable d'identifiants invalides.
+    if (user.role === 'admin' && !isAdminOriginAllowed(req.headers?.origin)) return invalidCredentials(res);
 
     if (requestedRole && user.role !== requestedRole) {
       return res.status(403).json({
@@ -395,15 +394,6 @@ const loginUser = async (req, res) => {
       return res.status(403).json({
         success: false,
         message: 'Ce compte est suspendu.',
-      });
-    }
-
-    // Un administrateur ne se connecte que depuis l'adresse dédiée à l'administration :
-    // ailleurs, la réponse est la même que pour un compte inconnu.
-    if (user.role === 'admin' && !isAdminOriginAllowed(req.headers?.origin)) {
-      return res.status(404).json({
-        success: false,
-        message: 'Utilisateur introuvable',
       });
     }
 
@@ -569,8 +559,9 @@ const resetPassword = async (req, res) => {
 };
 
 const getMe = async (req, res) => {
+  res.setHeader?.('Cache-Control','no-store');
   try {
-    const user = await User.findById(req.user.id).select('-password');
+    const user = await User.findById(req.user.id).select('-password +profileAvatarData');
 
     if (!user) {
       return res.status(404).json({
@@ -589,87 +580,20 @@ const getMe = async (req, res) => {
 };
 
 const updateMe = async (req, res) => {
+  res.setHeader?.('Cache-Control','no-store');
   try {
-    const user = await User.findById(req.user.id).select('-password');
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        message: 'Utilisateur introuvable',
-      });
-    }
-
-    const safeUpdates = {
-      name: req.body?.name ? normalizeString(req.body.name) : user.name,
-      phone: req.body?.phone ? normalizePhone(req.body.phone) : user.phone,
-      address: req.body?.address ? normalizeString(req.body.address) : user.address,
-      country: req.body?.country ? normalizeString(req.body.country) : user.country,
-      nationality: req.body?.nationality
-        ? normalizeString(req.body.nationality)
-        : user.nationality,
-      pushToken:
-        typeof req.body?.pushToken === 'string' && req.body.pushToken.trim()
-          ? normalizeString(req.body.pushToken)
-          : user.pushToken,
-    };
-
-    const requestedEmail = req.body?.email;
-    if (requestedEmail != null && typeof requestedEmail !== 'string') {
-      return res.status(400).json({ success: false, message: "L'adresse email est invalide." });
-    }
-    const nextEmail = normalizeEmail(requestedEmail);
-    if (nextEmail && nextEmail !== normalizeEmail(user.email)) {
-
-      if (!isValidEmail(nextEmail)) {
-        return res.status(400).json({
-          success: false,
-          message: "L'adresse email est invalide.",
-        });
-      }
-
-      const currentPassword = req.body?.currentPassword;
-      if (typeof currentPassword !== 'string' || !currentPassword || currentPassword.length > 256) {
-        return res.status(403).json({
-          success: false, code: 'EMAIL_REAUTH_REQUIRED',
-          message: 'Confirme ton mot de passe actuel pour modifier ton adresse email.',
-        });
-      }
-      const credentials = await User.findById(user._id).select('+password');
-      if (!credentials || !(await credentials.matchPassword(currentPassword))) {
-        return res.status(403).json({
-          success: false, code: 'EMAIL_REAUTH_REQUIRED',
-          message: 'Confirme ton mot de passe actuel pour modifier ton adresse email.',
-        });
-      }
-
-      const existingUser = await User.findOne({
-        email: nextEmail,
-        _id: { $ne: user._id },
-      });
-
-      if (existingUser) {
-        return res.status(409).json({
-          success: false,
-          message: 'Cette adresse email est déjà utilisée.',
-        });
-      }
-
-      safeUpdates.email = nextEmail;
-      // An outstanding reset link sent to the previous mailbox must not survive.
-      safeUpdates.passwordResetTokenHash = '';
-      safeUpdates.passwordResetExpires = null;
-    }
-
-    const updatedUser = await User.findByIdAndUpdate(user._id, safeUpdates, {
-      new: true,
-      runValidators: true,
-    }).select('-password');
-
-    return res.status(200).json({
-      success: true,
-      message: 'Profil mis à jour avec succès',
-      user: formatUser(updatedUser),
-    });
+    const user = await User.findById(req.user.id).select('-password +profileAvatarData');
+    if (!user) return res.status(404).json({success:false,message:'Utilisateur introuvable'});
+    const parsed=buildProfileUpdates(req.body,user);
+    if(parsed.error)return res.status(parsed.error.status).json(parsed.error.body);
+    if(!Object.keys(parsed.updates).length)return res.status(200).json({success:true,message:'Profil inchangé.',user:formatUser(user)});
+    const updatedUser=await User.findOneAndUpdate(
+      {_id:user._id,role:user.role,accountStatus:user.accountStatus??null},
+      {$set:parsed.updates},
+      {new:true,runValidators:true}
+    ).select('-password +profileAvatarData');
+    if(!updatedUser)return res.status(409).json({success:false,code:'PROFILE_CHANGED',message:'Le compte a changé. Reconnecte-toi.'});
+    return res.status(200).json({success:true,message:'Profil mis à jour avec succès',user:formatUser(updatedUser)});
   } catch (error) {
     return respondWithInternalError(req, res, { scope: 'USER CONTROLLER ERROR', error });
   }

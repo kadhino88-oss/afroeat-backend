@@ -9,6 +9,8 @@ const jwt = require('jsonwebtoken');
 process.env.JWT_SECRET = 'x'.repeat(48);
 
 const User = require('../models/User');
+const {sessionRevocations}=require('../utils/sessionRevocations');
+test.beforeEach(t => { t.mock.method(sessionRevocations,'isRevoked',async()=>false); });
 const { protect } = require('../middleware/authMiddleware');
 const userController = require('../controllers/userController');
 const twoFactor = require('../controllers/twoFactorController');
@@ -62,4 +64,24 @@ test('jeton émis avant un changement de mot de passe refusé (route admin)', as
   const { r, nexted } = await run(old);
   assert.equal(r.statusCode, 401);
   assert.equal(nexted, false);
+});
+
+
+test('legacy JWT emitted in same second before password change is refused', async () => {
+  const changedAt = new Date(Math.floor(Date.now() / 1000) * 1000 + 500);
+  stubUser({ ...admin, passwordChangedAt: changedAt });
+  const old = jwt.sign({ id: 'a1', role: 'admin', iat: Math.floor(changedAt.getTime() / 1000) }, process.env.JWT_SECRET, { expiresIn: '1h' });
+  const result = await run(old);
+  assert.equal(result.r.statusCode, 401); assert.equal(result.nexted, false);
+});
+
+test('exact current password revision accepted, stale or malformed revision refused', async () => {
+  const user = { ...admin, passwordChangedAt: new Date(Math.floor(Date.now() / 1000) * 1000 + 500) };
+  stubUser(user);
+  assert.equal((await run(userController.generateToken(user))).nexted, true);
+  for (const pwdv of [user.passwordChangedAt.getTime() - 1, String(user.passwordChangedAt.getTime())]) {
+    const token = jwt.sign({ id: 'a1', role: 'admin', pwdv }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const result = await run(token);
+    assert.equal(result.r.statusCode, 401); assert.equal(result.nexted, false);
+  }
 });

@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
+const {consumeDummyPasswordCheck,isBcryptHash}=require('../utils/passwordComparison');
 const crypto = require('crypto');
 
 const ALLOWED_ROLES = ['client', 'restaurant', 'livreur', 'admin'];
@@ -81,6 +82,8 @@ const userSchema = new mongoose.Schema(
     },
 
     profileImage: fileUrlField,
+    // Private self-profile avatar; never selected for another account or public catalogue.
+    profileAvatarData: { type: String, default: '', select: false, maxlength: Math.ceil((256*1024)/3)*4+128 },
 
     // ISO country for the user's Stripe Connect payout account.
     countryCode: {
@@ -439,9 +442,7 @@ userSchema.pre('save', async function () {
 });
 
 userSchema.methods.matchPassword = async function (enteredPassword) {
-  if (!this.password) {
-    return false;
-  }
+  if (!isBcryptHash(this.password)) return consumeDummyPasswordCheck(enteredPassword);
 
   return bcrypt.compare(String(enteredPassword || ''), this.password);
 };

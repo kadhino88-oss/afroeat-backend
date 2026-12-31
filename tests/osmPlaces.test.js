@@ -172,3 +172,20 @@ test('le filtre des anciennes fiches repose sur des preuves, pas sur l’ancien 
   assert.deepEqual(strictAfricanQuery().$or.map(x=>Object.keys(x)[0]), ['name','cuisine','discoveryDescription','discoveryProducts']);
   assert.equal('isAfrican' in strictAfricanQuery(), false);
 });
+
+test('Mali est un pays ou gentilé complet et non un préfixe de Malibu ou Malik', () => {
+  const { isAfricanPlace, AFRICAN_RE, strictAfricanQuery } = require('../utils/osmPlaces');
+  const source = strictAfricanQuery().$or[0].name.$regex;
+  assert.equal(source, AFRICAN_RE.source);
+  const queryRegex = new RegExp(source, 'iu');
+  for (const name of ['Malibu Bar', 'Malik Food']) {
+    assert.equal(isAfricanPlace({ name, cuisine: 'Fast food' }), false, name);
+    assert.equal(AFRICAN_RE.test(name), false, name);
+    assert.equal(queryRegex.test(name), false, name);
+  }
+  for (const cuisine of ['Mali', 'Malien', 'Malienne', 'Maliens', 'Maliennes', 'Malian', 'Malians']) {
+    assert.equal(isAfricanPlace({ name: 'Table QA', cuisine }), true, cuisine);
+    assert.equal(queryRegex.test(cuisine), true, cuisine);
+  }
+  assert.equal(isAfricanPlace({ name: 'Malibu', cuisine: 'Marocaine' }), true);
+});

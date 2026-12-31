@@ -76,3 +76,59 @@ test('GET /restaurants/:id : projection publique ; restaurant désactivé = 404'
   await ctrl.getRestaurantById({ params: { id: ID } }, off);
   assert.equal(off.statusCode, 404);
 });
+
+// Evaluate the actual generated query over deterministic public fixtures, not a live database.
+// MongoDB regex semantics for the used Unicode expressions are emulated with JS i/u.
+const queryMatches = (r, q) => Object.entries(q).every(([key, value]) => {
+  if (key === '$and') return value.every(v => queryMatches(r, v));
+  if (key === '$or') return value.some(v => queryMatches(r, v));
+  if (value instanceof RegExp) return value.test(String(r[key] ?? ''));
+  const testRegex = (v) => new RegExp(v.$regex, 'iu').test(String(r[key] ?? ''));
+  if (value && typeof value === 'object') {
+    if ('$ne' in value) return r[key] !== value.$ne;
+    if ('$not' in value) return !testRegex(value.$not);
+    if ('$regex' in value) return testRegex(value);
+  }
+  return r[key] === value;
+});
+test('catalogue public: restaurants actifs africains uniquement, recherche et total concordants', async () => {
+  const rows = [
+    rawRestaurant({ _id: '64b000000000000000000001', name: "O'Saveurs d'Afrique", cuisine: 'Africaine' }),
+    rawRestaurant({ _id: '64b000000000000000000002', name: 'Le 224', cuisine: 'Africaine' }),
+    rawRestaurant({ _id: '64b000000000000000000003', name: 'Nyala Barka', cuisine: 'Africaine' }),
+    rawRestaurant({ _id: '64b000000000000000000004', name: 'Bombay Snacks', cuisine: 'Indienne, fast-food halal' }),
+    rawRestaurant({ _id: '64b000000000000000000005', name: 'Table Maghreb', cuisine: 'Marocaine' }),
+    rawRestaurant({ _id: '64b000000000000000000006', name: 'Archive', cuisine: 'Congo', isActive: false }),
+  ];
+  const original = { count: Restaurant.countDocuments, find: Restaurant.find, menu: MenuItem.find };
+  try {
+    Restaurant.countDocuments = async f => rows.filter(r => queryMatches(r, f)).length;
+    Restaurant.find = f => chain(rows.filter(r => queryMatches(r, f)));
+    MenuItem.find = () => chain([]);
+    const full = res();
+    await ctrl.getRestaurants({ query: {} }, full);
+    assert.equal(full.statusCode, 200);
+    assert.equal(full.body.total, 4);
+    assert.deepEqual(full.body.restaurants.map(r => r.name), ["O'Saveurs d'Afrique", "Le 224", "Nyala Barka", "Table Maghreb"]);
+    const search = res();
+    await ctrl.getRestaurants({ query: { search: 'Bombay' } }, search);
+    assert.equal(search.body.total, 0);
+    const nearby = res();
+    await ctrl.getNearbyRestaurants({ query: { lat: '48.85', lng: '2.35' } }, nearby);
+    assert.equal(nearby.body.count, 4);
+    assert.ok(nearby.body.restaurants.every(r => !('owner' in r)));
+  } finally {
+    Restaurant.countDocuments = original.count;
+    Restaurant.find = original.find;
+    MenuItem.find = original.menu;
+  }
+});
+test('annuaire public: exclusion exacte Yamba Genève, sans blacklist du nom', () => {
+  const { strictAfricanQuery } = require('../utils/osmPlaces');
+  const q = strictAfricanQuery();
+  assert.equal(queryMatches({ osmKey: 'curated/yamba-geneve', name: 'Yamba', cuisine: 'Cuisine africaine contemporaine' }, q), false);
+  assert.equal(queryMatches({ osmKey: 'curated/yamba-dakar', name: 'Yamba Dakar', cuisine: 'Sénégalaise' }, q), true);
+  assert.equal(queryMatches({ osmKey: 'node/2050875955', name: 'Yamba', cuisine: 'mexican' }, q), false);
+  const record = require('../data/curated-african-places.json').find(r => r.name === 'Yamba' && r.city === 'Genève');
+  assert.equal(record.verified, false);
+});
